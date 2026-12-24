@@ -193,7 +193,7 @@ function frames(now) { // 폰에만. 큰 화면에는 자리를 안 보냄
     else fast(p.ws, every || (every = pack(on)));
   }
 }
-function roundMsg() { return JSON.stringify({ t: 'round', n: world.mode === 'lobby' ? 0 : world.round, of: world.mode === 'lobby' ? settings.rounds : world.rounds, zone: world.zone, props: (world.props || []).map((p) => [p.type, r2(p.x), r2(p.y), r2(p.z), r2(p.rot)]), seekers: world.mode === 'lobby' ? [] : world.list.filter((f) => f.first).map((f) => f.id), hide: world.set.hide, seek: world.set.seek, morph: world.set.morph }); }
+function roundMsg() { return JSON.stringify({ t: 'round', n: world.mode === 'lobby' ? 0 : world.round, of: world.mode === 'lobby' ? settings.rounds : world.rounds, zone: world.zone, props: (world.props || []).map((p) => [p.type, r2(p.x), r2(p.y), r2(p.z), r2(p.rot)]), seekers: world.mode === 'lobby' ? [] : world.list.filter((f) => f.first).map((f) => f.id), hide: world.set.hide, seek: world.len, morph: world.set.morph }); }
 function modeMsg() { return JSON.stringify({ t: 'mode', mode: world.mode, T0: ms(world.t0), dur: world.dur || 0 }); }
 // 내 자리 · 역할 (태어남 · 역할이 바뀜 · 자리를 바로잡음). …T는 그것이 끝나는 서버 시각(ms), 지났으면 0
 function sendMe(p) {

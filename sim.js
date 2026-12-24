@@ -23,7 +23,7 @@ function createWorld(map) {
     now: 0, t0: 0, dur: 0, // 서버 시계(ms) · 지금 단계가 시작된 때 · 지금 단계의 길이(초, 대기실 · 결과는 0)
     tick: 0, rnd: Math.random, // rnd를 R.rng(번호)로 바꾸면 똑같은 판이 다시 나옴 (시험용)
     set: { rounds: 3, hide: P.HIDE, seek: P.SEEK, seekers: 0, zone: 'auto', morph: true },
-    list: [], props: [], zone: 'all', half: null, round: 0, rounds: 0, order: 0,
+    list: [], props: [], zone: 'all', half: null, len: P.SEEK, round: 0, rounds: 0, order: 0,
     blocks: [],      // 물건처럼 길을 막는 사람들 (변신한 사람)
     rows: null, spots: null, why: null, rec: null, next: null, ev: [],
   };
@@ -106,7 +106,7 @@ function startMatch(w) {
   for (const f of w.list) f.score = f.gain = f.finds = f.lives = 0;
   startRound(w); return true;
 }
-// 구역. 자동: 4명까지는 건물 한 채씩 번갈아(half), 더 많으면 전부
+// 구역. 자동: 5명까지는 건물 한 채씩 번갈아(half), 더 많으면 전부
 const zoneKind = (w) => { const z = w.set.zone; return z === 'all' || (z === 'auto' && !R.halfFor(w.list.length)) ? 'all' : z !== 'auto' && z !== 'half' && R.ZONES[z] ? z : 'half'; };
 // 다음 판의 구역과 물건을 고름. 물건 고르기는 0.1초쯤 걸려서, 아무도 안 움직이는 '숨은 자리 보기' 때 미리 해 둠
 function draw(w) {
@@ -115,6 +115,7 @@ function draw(w) {
 }
 function startRound(w) {
   const n = w.list.length, q = w.next && w.next.kind === zoneKind(w) ? w.next : draw(w); w.next = null;
+  w.len = Math.round(w.set.seek * (w.set.morph ? 1 : P.BODY_K)); // 이번 판의 찾는 시간
   w.round++; w.order++; w.mode = 'hide'; w.spots = w.why = null; ground(w, q.zone, q.props);
   const k = clamp(w.set.seekers || R.seekersFor(n), 1, n - 1);
   const L = w.list.map((f) => ({ f, r: w.rnd() + (f.lastFirst === w.order - 1 ? 1 : 0) })).sort((a, b) => a.f.firsts - b.f.firsts || a.r - b.r); // 덜 해 본 사람부터 (같으면 지난 판에 안 한 사람)
@@ -126,7 +127,7 @@ function startRound(w) {
   record(w, true);
 }
 function startSeek(w) {
-  setMode(w, 'seek', w.set.seek);
+  setMode(w, 'seek', w.len);
   for (const f of w.list) { f.heard = w.now; if (f.role === 'hide') { f.warned = false; f.noiseAt = w.now + P.NOISE * 1000 * (0.55 + w.rnd() * 0.6); } } // 첫 재채기는 저마다 다른 때에
   if (w.dur <= P.LAST) last(w);
   check(w);
@@ -150,10 +151,10 @@ function check(w) {
 }
 const earn = (f, n) => { f.gain += n; f.score += n; };
 // 버틴 만큼 점수
-const survive = (w, f, sec) => { f.foundT = Math.round(clamp(sec, 0, w.set.seek) * 10) / 10; earn(f, Math.round(150 * clamp(sec / w.set.seek, 0, 1) * P.PT_SEC)); };
+const survive = (w, f, sec) => { f.foundT = Math.round(clamp(sec, 0, w.len) * 10) / 10; earn(f, Math.round(150 * clamp(sec / w.len, 0, 1) * P.PT_SEC)); };
 const spotOf = (w, f, as) => ({ id: f.id, as, place: R.placeOf(w.W, f.x, f.y, f.z), x: r2(f.x), y: r2(f.y), z: r2(f.z) });
 function endRound(w, why) {
-  const sec = w.mode === 'seek' ? (why === 'time' ? w.set.seek : since(w)) : 0;
+  const sec = w.mode === 'seek' ? (why === 'time' ? w.len : since(w)) : 0;
   for (const f of w.list) if (f.role === 'hide' && f.hid) {
     f.spot = spotOf(w, f, f.as); if (!f.off) { f.lives++; if (sec) earn(f, P.PT_LIVE); } if (sec) survive(w, f, f.off ? f.offT : sec); else f.foundT = 0;
   }
@@ -356,7 +357,7 @@ const log = (w, e) => { if (w.rec && playing(w)) w.rec.ev.push(Object.assign({ t
 // 큰 화면의 '다시 보기' 메시지 (players = 이름 · 색은 서버가 채움). t는 모두 숨기 시작부터 잰 초, spots의 t만 찾기 시작부터 버틴 초
 function replay(w) {
   if (!w.rec || !w.spots) return null;
-  return { t: 'replay', zone: w.zone, props: w.props.map((p) => [p.type, p.x, p.y, p.z, p.rot]), players: [], hide: w.set.hide, seek: w.set.seek, len: w.rec.len, tracks: w.rec.tracks, ev: w.rec.ev, spots: w.spots, rows: w.rows, why: w.why };
+  return { t: 'replay', zone: w.zone, props: w.props.map((p) => [p.type, p.x, p.y, p.z, p.rot]), players: [], hide: w.set.hide, seek: w.len, len: w.rec.len, tracks: w.rec.tracks, ev: w.rec.ev, spots: w.spots, rows: w.rows, why: w.why };
 }
 
 B.use({ tag, morph, unmorph, rot, whistle, bodyR, bodyH });

@@ -25,7 +25,7 @@ function sim() {
       if (e.k === 'found') { const f = S.get(w, e.by); if (f && f.first) c.byFirst++; else c.byTurned++; }
       if (e.k === 'end') {
         if (e.why === 'all') c.all++;
-        for (const s of e.spots) { c.hid++; if (s.alive) c.live++; else { c.found++; c.t += s.t; when[Math.min(9, Math.floor(s.t / w.set.seek * 10))]++; } if (s.as >= 0) { c.as++; if (s.alive) c.asLive++; } else { c.body++; if (s.alive) c.bodyLive++; } }
+        for (const s of e.spots) { c.hid++; if (s.alive) c.live++; else { c.found++; c.t += s.t; when[Math.min(9, Math.floor(s.t / w.len * 10))]++; } if (s.as >= 0) { c.as++; if (s.alive) c.asLive++; } else { c.body++; if (s.alive) c.bodyLive++; } }
         for (const f of w.list) { const L = by[f.bot.level] = by[f.bot.level] || { hid: 0, live: 0, pts: 0, n: 0, finds: 0 }; L.n++; L.pts += f.gain; if (f.hid) { L.hid++; if (f.alive) L.live++; } if (f.first) { c.firstPts += f.gain; c.firstN++; } else c.hidePts += f.gain; }
       }
     }
@@ -33,7 +33,7 @@ function sim() {
   }
   const pct = (v) => Math.round(v * 100) + '%', f1 = (v) => v.toFixed(1), st = w.list.reduce((a, f) => ({ stuck: a.stuck + f.bot.stat.stuck, jump: a.jump + f.bot.stat.jump, walk: a.walk + f.bot.stat.walk }), { stuck: 0, jump: 0, walk: 0 }), hN = c.hid;
   cost.sort((a, b) => a - b);
-  console.log(`${n}명 × ${rounds}판, ${level} 봇, 구역 ${zone}, 찾는 시간 ${w.set.seek}초 (${f1((performance.now() - real) / 1000)}초 걸림)`);
+  console.log(`${n}명 × ${rounds}판, ${level} 봇, 구역 ${zone}, 찾는 시간 ${w.len}초 (${f1((performance.now() - real) / 1000)}초 걸림)`);
   console.log(`끝까지 안 들킴 ${pct(c.live / c.hid)} (변신 ${pct(c.asLive / (c.as || 1))} · 맨몸 ${pct(c.bodyLive / (c.body || 1))}, 변신한 채로 끝난 비율 ${pct(c.as / c.hid)}), 모두 찾은 판 ${pct(c.all / rounds)}`);
   console.log(`찾힌 때 평균 ${f1(c.t / (c.found || 1))}초, 찾는 시간 10칸으로 나눠 ${when.join(' ')}`);
   console.log(`처음 술래 한 명이 한 판에 ${f1(c.byFirst / c.firstN)}명 찾음 (잡혀서 술래가 된 사람이 찾은 것 ${pct(c.byTurned / (c.found || 1))}), 땡 한 판에 ${f1(c.wrong / rounds)}번, 헛손질 ${f1(c.poke / rounds)}번`);
@@ -72,7 +72,7 @@ function test() {
       until(w, 'reveal'); ok(evs(w, 'end').length === r, '끝 알림 한 번'); if (r < 4) until(w, 'hide'); else until(w, 'over');
     }
     ok(zones[0] !== 'all' && zones[0] !== zones[1] && zones[0] === zones[2] && zones[1] === zones[3], '건물을 번갈아', zones); ok(Object.keys(who).length === 4, '술래를 돌아가며', who); ok(evs(w, 'over').length === 1 && w.rows.length === 4, '결과');
-    w = fresh(0, 5, { zone: 'auto', seekers: 0 }); S.startMatch(w); ok(w.zone === 'all', '5명이면 학교 전체'); w = fresh(0, 3, { seekers: 3, zone: 'half' }); S.startMatch(w); ok(w.zone !== 'all' && w.list.filter((f) => f.first).length === 2, '숨는 사람은 적어도 한 명');
+    w = fresh(0, 5, { zone: 'auto', seekers: 0 }); S.startMatch(w); ok(w.zone !== 'all', '5명이면 건물 한 채'); w = fresh(0, 6, { zone: 'auto', seekers: 0 }); S.startMatch(w); ok(w.zone === 'all', '6명이면 학교 전체'); w = fresh(0, 3, { seekers: 3, zone: 'half' }); S.startMatch(w); ok(w.zone !== 'all' && w.list.filter((f) => f.first).length === 2, '숨는 사람은 적어도 한 명');
     w = fresh(0, 7, { seekers: 0 }); S.startMatch(w); ok(w.list.filter((f) => f.first).length === 2, '6명부터 술래 둘');
   });
   part('폰이 알려 준 자리', () => {
