@@ -1,0 +1,16 @@
+{
+  "name": "hide-party",
+  "version": "0.1.0",
+  "description": "민사고 숨바꼭질: 폰마다 1인칭 화면으로 숨고 찾는 파티 게임 (컴퓨터는 서버 겸 큰 화면, 최대 8명)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "botsim": "node tools/botsim.js",
+    "check": "node tools/servercheck.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "qrcode-generator": "^2.0.4",
+    "ws": "^8.23.0"
+  }
+}
