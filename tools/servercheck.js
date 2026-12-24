@@ -1,10 +1,10 @@
-// 서버 시험: 진짜 서버를 빈 포트에 켜고, 가짜 폰(웹소켓)과 가짜 큰 화면으로 처음부터 끝까지 해 봐요 (약 1분 반).
+// 서버 시험: 진짜 서버를 빈 포트에 켜고, 가짜 폰(웹소켓)과 가짜 큰 화면으로 처음부터 끝까지 해 봐요 (약 2분).
 // 참가 · 연습 변신 · 설정 · 시작 · 숨는 시간에 술래에게 안 새는지 · 땡 · 찾았다 · 술래로 바뀜 · 끼어들기 · 다시 접속 · 탭 둘 · 판 끝 · 다시 보기(큰 화면에만) · 다음 판 · 결과 · 대기실 · 나가기 · 엉터리 메시지.
 //   node tools/servercheck.js        (자세히: node tools/servercheck.js -v)
 'use strict';
 const { spawn } = require('child_process'), http = require('http'), net = require('net'), path = require('path'), WebSocket = require('ws');
 const R = require('../public/rules.js'), N = require('../nav.js'), { P } = R;
-const HIDE = 7, SEEK = 24, REVEAL = 3, V = process.argv.includes('-v');
+const HIDE = 10, SEEK = 24, REVEAL = 3, V = process.argv.includes('-v');
 let PORT = 0, srv = null, bad = 0, total = 0;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), tx = (w, m) => { if (w.readyState === 1) w.send(typeof m === 'string' ? m : JSON.stringify(m)); };
 const ok = (name, v, x) => { total++; if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', name, (!v || V) && x !== undefined ? JSON.stringify(x).slice(0, 400) : ''); };
@@ -66,7 +66,7 @@ async function main() {
   { const x = await open({ headers: { 'x-party-out': '8.8.8.8' }, first: { t: 'host' } }); await until(() => x.err); ok('밖에서 온 연결도 큰 화면이 못 됨', x.err === 'host_local_only' && !x.st); x.close(); }
 
   // ---------- 대기실 ----------
-  const h = await open({ first: { t: 'host' } }); await until(() => h.st); ok('큰 화면 상태', h.st.mode === 'lobby' && h.st.max === 8 && h.st.players.length === 0 && h.st.set.rounds === 3 && /^http/.test(h.st.url), h.st);
+  const h = await open({ first: { t: 'host' } }); await until(() => h.st); ok('큰 화면 상태', h.st.mode === 'lobby' && h.st.max === 8 && h.st.players.length === 0 && h.st.set.rounds === 0 && h.st.rounds === R.roundsFor(2, 0) && /^http/.test(h.st.url), h.st);
   const x = await open({ first: { t: 'hello', key: key('zz') } }); await until(() => x.all.length); ok('처음 온 폰은 참가 전', x.id === null && x.all[0][2].t === 'you'); tx(x, { t: 'join', key: key('zz'), name: ' <> ' }); await until(() => x.err); ok('빈 닉네임은 안 받음', x.err === 'bad_name'); x.close();
   const a = await join('aaaa', '가온'), b = await join('bbbb', '나래'); await until(() => h.st.players.length === 2);
   ok('두 명 참가', h.st.players.length === 2 && a.id !== b.id && h.st.players[0].color !== h.st.players[1].color && h.st.players[0].name === '가온');
@@ -76,7 +76,7 @@ async function main() {
       tx(a, { t: 'rot', d: 1 }); ok('돌리기', !!(await until(() => evs(a, 'rot')[0]))); tx(a, { t: 'un' }); ok('풀기', !!(await until(() => evs(a, 'unmorph')[0])) && !!(await until(() => a.L.get(a.id)[8] === -1))); }
     pos(a, { x: 300, z: -300 }); const s0 = a.me.s; ok('순간 이동은 제자리로', !!(await until(() => a.me.s > s0)) && Math.abs(a.me.x) < 40); }
   for (const [k, v] of [['rounds', 9], ['seek', 61], ['hide', '30'], ['zone', 'moon'], ['morph', 1], ['__proto__', {}], ['constructor', 1], ['bots', 3]]) tx(h, { t: 'set', k, v }); tx(h, { t: 'set', k: 'rounds', v: 3 }); tx(h, { t: 'set', k: 'seekers', v: 1 }); tx(h, { t: 'set', k: 'zone', v: 'half' }); tx(h, { t: 'set', k: 'lite', v: true }); tx(h, { t: 'level', v: 'hard' }); tx(h, { t: 'level', v: 'god' });
-  await until(() => h.st.level === 'hard'); ok('설정: 고를 수 있는 값만', JSON.stringify(h.st.set) === JSON.stringify({ rounds: 3, seek: 150, hide: 30, seekers: 1, zone: 'half', morph: true }) && h.st.lite === true && a.st.lite === true && h.st.level === 'hard', h.st.set);
+  await until(() => h.st.level === 'hard'); ok('설정: 고를 수 있는 값만', JSON.stringify(h.st.set) === JSON.stringify({ rounds: 3, seek: P.SEEK, hide: P.HIDE, seekers: 1, zone: 'half', morph: true }) && h.st.lite === true && a.st.lite === true && h.st.level === 'hard', h.st.set);
   tx(a, { t: 'start' }); tx(a, { t: 'set', k: 'rounds', v: 5 }); await wait(120); ok('폰은 시작 · 설정을 못 함', h.st.mode === 'lobby' && h.st.set.rounds === 3);
   const c = await join('cccc', '다솜');
 
@@ -101,7 +101,7 @@ async function main() {
   await until(() => S.mode.mode === 'seek', HIDE * 1000 + 3000); await until(() => S.L.size === 4 && h.st.mode === 'seek'); ok('찾는 시간: 모두의 자리를 받음', S.L.size === 4 && S.mode.dur === SEEK, S.L.size);
   const keep = setInterval(() => { for (const w of [...H, d]) if (w.readyState === 1 && w.me) pos(w); }, 100); // (숨은 폰들도 계속 소식을 보냄)
   tag(S, null); ok('허공을 찌르면 헛손질', !!(await until(() => evs(S, 'poke')[0]))); tag(S, 'p9999'); await wait(700);
-  { const p = await toProp(S, props, 3); S.ev.length = h.ev.length = 0; tag(S, p && p.id); const e = await until(() => evs(S, 'wrong')[0]); ok('진짜 물건을 찌르면 땡', e && e.id === S.id && e.pid === p.id, e); ok('땡 맞은 술래는 멈춤으로 보임', !!(await until(() => a.L.get(S.id)[1] === 3)), a.L.get(S.id));
+  { const p = await toProp(S, props, 3); S.ev.length = h.ev.length = 0; tag(S, p && p.id); const e = await until(() => evs(S, 'wrong')[0]); ok('진짜 물건을 찌르면 땡', e && e.id === S.id && e.pid === p.id && e.sec === P.STUN, e); ok('땡 맞은 술래는 멈춤으로 보임', !!(await until(() => a.L.get(S.id)[1] === 3)), a.L.get(S.id));
     await until(() => hostEv(h, 'wrong')[0]); ok('큰 화면에는 누가 땡인지만', hostEv(h, 'wrong').length === 1 && Object.keys(hostEv(h, 'wrong')[0]).sort().join() === 'id,k,t', hostEv(h, 'wrong')[0]); tx(S, { t: 'morph', s: S.me.s, id: p.id }); await wait(P.STUN * 1000 + 100); ok('술래는 변신 못 함', S.L.get(S.id)[8] === -1); }
   const hunt = async (o) => { for (let i = 0; i < 4; i++) { const q = at(S, o.id); if (!q) return null; await walk(S, q, 1.6); const g = at(S, o.id); if (!g) return null; look(S, g); pos(S); await wait(40); S.ev.length = 0; tag(S, o.id, [o.id, 60]); const e = await until(() => evs(S, 'found')[0] || evs(S, 'poke')[0], 1500); if (e && e.k === 'found') return e; await wait(650); } return null; };
   { const e = await hunt(H[0]); ok('변신한 사람을 찾음', e && e.id === H[0].id && e.by === S.id && e.as === mine.type && e.left === 2 && !!e.place, e); await until(() => H[0].me.role === 'turn'); ok('잡힌 폰은 바로 앎', H[0].me.role === 'turn' && H[0].me.as === -1, H[0].me);
@@ -113,7 +113,7 @@ async function main() {
     const d2 = await open({ first: { t: 'hello', key: key('dddd') } }); await until(() => d2.me && d2.f); ok('다시 접속하면 그 자리에 이어서', d2.id === d.id && d2.me.role === 'hide' && d2.me.s === s0 && d2.round.n === 1 && Math.hypot(d2.me.x - was.x, d2.me.z - was.z) < 0.3, [d2.me, was]);
     const d3 = await open({ first: { t: 'hello', key: key('dddd') } }); await until(() => d2.shut !== null && d3.me); ok('탭을 둘 열면 앞의 것이 닫힘 (4001)', d2.shut === 4001 && d3.id === d.id && d3.me.role === 'hide', d2.shut); await wait(150); ok('새 탭으로 계속', h.st.players.find((p) => p.id === d.id).up === true); Object.assign(d, { me: d3.me }); all.d = d3; }
   const dd = all.d; clearInterval(keep); const keep2 = setInterval(() => { for (const w of [...H, dd]) if (w.readyState === 1 && w.me) pos(w); }, 100);
-  tx(H[1], { t: 'whistle' }); { const e = await until(() => evs(H[1], 'noise').find((q) => q.kind === 'whistle')), o = await until(() => evs(S, 'noise').find((q) => q.kind === 'whistle')); ok('휘파람: 분 사람만 자기인 줄 앎', e && e.id === H[1].id && o && o.id === undefined && !!o.area && o.x !== undefined, o); await until(() => hostEv(h, 'noise').length); ok('큰 화면은 어디서 났는지 모름', hostEv(h, 'noise').every((q) => Object.keys(q).sort().join() === 'k,kind,t'), hostEv(h, 'noise')[0]); }
+  tx(H[1], { t: 'whistle' }); { const e = await until(() => evs(H[1], 'noise').find((q) => q.kind === 'whistle')), o = await until(() => evs(S, 'noise').find((q) => q.kind === 'whistle')); ok('휘파람: 분 사람만 자기인 줄 앎 (점수를 받았는지도)', e && e.id === H[1].id && Number.isFinite(e.pt) && o && o.id === undefined && o.pt === undefined && !!o.area && o.x !== undefined, [e, o]); await until(() => hostEv(h, 'noise').length); ok('큰 화면은 어디서 났는지 모름', hostEv(h, 'noise').every((q) => Object.keys(q).sort().join() === 'k,kind,t'), hostEv(h, 'noise')[0]); }
   { const e = await hunt(H[1]); ok('맨몸으로 숨은 사람을 찾음', e && e.id === H[1].id && e.as === -1, e); const g = await hunt(dd); ok('마지막 사람까지 찾음', g && g.left === 0, g); }
 
   // ---------- 판 끝 · 다시 보기 ----------
@@ -132,20 +132,25 @@ async function main() {
   ok('저절로 다음 판, 술래는 다른 사람', a.round.n === 2 && a.round.seekers.length === 1 && a.round.seekers[0] !== S.id && a.round.zone !== h.rep.zone && h.st.found === 0, [a.round.n, a.round.seekers, a.round.zone]);
   { const h2 = await open({ first: { t: 'host' } }); await until(() => h2.st); await wait(200); ok('큰 화면을 새로 열어도 이어짐 (판이 도는 중엔 다시 보기 없음)', h2.st.mode === 'hide' && h2.st.round === 2 && !h2.rep); h2.close(); }
   for (const w of [a, b, c, dd, e1]) w.ev.length = 0; h.rep = null; const alive = setInterval(() => { for (const w of [a, b, c, dd, e1]) if (w.readyState === 1) pos(w); }, 100);
-  await until(() => a.mode.mode === 'seek', HIDE * 1000 + 3000); garbage(a, b); await until(() => evs(a, 'end')[0], SEEK * 1000 + 4000); clearInterval(alive);
+  await until(() => a.mode.mode === 'seek', HIDE * 1000 + 3000); garbage(a, b); const k1 = await join('kkkk', '하루'); k1.terminate(); await until(() => evs(a, 'end')[0], SEEK * 1000 + 4000); clearInterval(alive);
   { const e = evs(a, 'end')[0] || { spots: [], rows: [] }; ok('시간이 다 되면 숨은 사람이 이김', e.why === 'time' && e.spots.length >= 3 && e.spots.filter((q) => q.alive).length >= 3 && e.rows.some((q) => q.live >= 1), [e.why, e.spots.length]);
     const five = [a, b, c, dd, e1], noise = five.flatMap((w) => evs(w, 'noise')), own = noise.filter((q) => q.id !== undefined), warn = five.map((w) => [w.id, evs(w, 'warn').length]), hid = new Set(e.spots.map((q) => q.id));
     ok('재채기: 미리 알림은 그 폰에만, 누구인지는 본인만', own.length > 0 && noise.length === own.length * 5 && five.every((w) => evs(w, 'noise').every((q) => q.id === undefined || q.id === w.id)) && warn.every(([id, n]) => (hid.has(id) ? n > 0 : n === 0)), [noise.length, own.length, warn]);
     ok('마지막 알림', evs(a, 'last').length === 1 && hostEv(h, 'last').length >= 1); }
 
   // ---------- 셋째 판 · 결과 ----------
-  await until(() => a.round.n === 3, REVEAL * 1000 + 3000); ok('오래 끊긴 폰은 다음 판에서 빠짐', !a.round.seekers.includes(all.f) && h.st.players.find((p) => p.id === all.f).role === 'out', h.st.players.find((p) => p.id === all.f));
+  await until(() => a.round.n === 3, REVEAL * 1000 + 3000); ok('오래 끊긴 폰은 다음 판에서 빠짐', !a.round.seekers.includes(all.f) && h.st.players.find((p) => p.id === all.f).role === 'out' && h.st.players.find((p) => p.id === k1.id).role === 'out', h.st.players);
   { const w = await open({ first: { t: 'hello', key: key('ffff') } }); await until(() => w.me && w.f); ok('돌아오면 다시 판으로', w.me.role === 'hide' && w.round.n === 3, w.me); tx(w, { t: 'leave' }); await until(() => w.id === null); ok('나가기', w.id === null && !!(await until(() => !h.st.players.some((p) => p.id === all.f)))); w.close(); }
-  const t3 = setInterval(() => { for (const w of [a, b, c, dd, e1]) if (w.readyState === 1) pos(w); }, 100); await until(() => h.st.mode === 'over', (HIDE + SEEK + REVEAL) * 1000 + 6000); clearInterval(t3); await until(() => a.st.mode === 'over' && a.st.last);
-  { const L = h.st.last; ok('결과: 순위 · 이름 · 점수', h.st.mode === 'over' && L && L.rows.length === 5 && L.rows[0].rank === 1 && L.rows.every((r, i) => r.name !== '?' && Number.isFinite(r.score) && (!i || r.score <= L.rows[i - 1].score)) && !!L.winner && a.st.last.winner === L.winner && evs(a, 'over').length === 1, L); }
+  const k2 = await join('llll', '노을'), t3 = setInterval(() => { for (const w of [a, b, c, dd, e1, k2]) if (w.readyState === 1) pos(w); }, 100); await until(() => a.mode.mode === 'seek', HIDE * 1000 + 3000); await wait(SEEK * 500); k2.terminate(); await until(() => h.st.mode === 'over', (HIDE + SEEK + REVEAL) * 1000 + 6000); clearInterval(t3); await until(() => a.st.mode === 'over' && a.st.last);
+  { const L = h.st.last, o = evs(a, 'over')[0], one = (q) => q && q.rows.filter((r) => r.id === k2.id && r.score > 50).length === 1 && q.rows.filter((r) => r.id === k1.id).length === 1; ok('끊긴 채로 끝난 사람도 모은 점수대로 결과에 나옴 (폰에도)', one(L) && one(o) && JSON.stringify(o.rows.map((r) => [r.id, r.score, r.rank])) === JSON.stringify(L.rows.map((r) => [r.id, r.score, r.rank])), [L, o]);
+    ok('결과: 순위 · 이름 · 점수', h.st.mode === 'over' && L && L.rows.length === 7 && L.rows[0].rank === 1 && L.rows.every((r, i) => r.name !== '?' && Number.isFinite(r.score) && (!i || r.score <= L.rows[i - 1].score)) && !!L.winner && a.st.last.winner === L.winner && evs(a, 'over').length === 1, L); }
+  for (const w of [k1, k2]) tx(h, { t: 'kick', id: w.id }); await until(() => h.st.players.length === 5);
   const z = await join('gggg', '사랑'); ok('결과 화면에서 들어오면 기다림', z.me.role === 'wait' && z.mode.mode === 'over', z.me);
   tx(h, { t: 'start' }); await until(() => h.st.mode === 'hide' && z.round.n === 1); ok('다시 하기: 0점부터 모두 같이', h.st.mode === 'hide' && h.st.round === 1 && h.st.players.every((p) => p.score === 0) && ['hide', 'seek'].includes(z.me.role) && !h.st.last, h.st.players);
   tx(h, { t: 'stop' }); await until(() => h.st.mode === 'lobby' && a.round.n === 0); ok('대기실로', h.st.mode === 'lobby' && a.round.n === 0 && a.round.props.length >= 5 && a.me.role === 'hide', [h.st.mode, a.round.n]);
+
+  { const v = await join('mmmm', '이슬'); v.terminate(); await until(() => h.st.players.some((p) => p.id === v.id && !p.up)); tx(h, { t: 'set', k: 'seekers', v: 3 }); tx(h, { t: 'start' }); await until(() => h.st.mode === 'hide' && a.round.n === 1); ok('꺼진 폰은 빼고 시작 (술래로 안 뽑힘)', !a.round.seekers.includes(v.id) && a.round.seekers.length >= 1 && h.st.players.find((p) => p.id === v.id).role === 'out', [a.round.seekers, h.st.players]);
+    const v2 = await open({ first: { t: 'hello', key: key('mmmm') } }); await until(() => v2.me); ok('돌아오면 바로 끼어듦', v2.id === v.id && v2.me.role === 'hide', v2.me); tx(v2, { t: 'leave' }); await until(() => v2.id === null); v2.close(); tx(h, { t: 'set', k: 'seekers', v: 1 }); tx(h, { t: 'stop' }); await until(() => h.st.mode === 'lobby' && a.round.n === 0); }
 
   // ---------- 봇 · 자리 ----------
   tx(h, { t: 'bots', n: 7 }); await until(() => h.st.players.length === 8); ok('봇을 채워도 8명, 색이 안 겹침', h.st.players.length === 8 && h.st.players.filter((p) => p.bot).length === 2 && new Set(h.st.players.map((p) => p.color)).size === 8, h.st.players.length);

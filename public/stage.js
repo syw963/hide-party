@@ -2,16 +2,18 @@
 //  const G = makeStage(root, { map, Rules, sfx })     sfx(소리)는 없어도 됨
 //  await G.prepare(lite, onProgress(0~1))  캠퍼스를 조금씩 지음. 3D를 못 쓰면 false (오류를 밖으로 던지지 않음)
 //  G.idle({ zone })                        구역 안을 도는 영상. 물건 · 사람은 절대 안 나옴 (숨은 자리가 새면 안 되니까)
-//  G.replay(data, { onCaption(글|null), onDone })   10~13초. 한 사람에 한 장면씩, 끝까지 안 들킨 사람이 맨 뒤 → 마지막에 다 같이. 무슨 일이 있어도 onDone은 한 번 꼭 불림 (stop · idle로 끊으면 안 불림)
+//  G.replay(data, { onCaption(글|null), onShot(id|null), onDone })   한 사람에 한 장면씩, 끝까지 안 들킨 사람이 맨 뒤 → 마지막에 다 같이. 무슨 일이 있어도 onDone은 한 번 꼭 불림 (stop · idle로 끊으면 안 불림)
+//      data = 서버의 'replay' + sec(이 화면에 남은 시간, 초) · fin(마지막 장면에 쓸 글). onShot: 그 사람이 뿅 나타난 순간, null은 마지막 장면
 //  G.podium(rows)                          다 같이 만세 (rows의 rank 차례). 멈출 때까지 계속
-//  G.stop() · G.resize() · G.setLite(b) · G.ok(3D를 쓸 수 있는지)
+//  G.stop() · G.resize() · G.setLite(b) · G.ok(지금 3D가 보이는지)
 //  모양은 폰과 같은 파일(campus.js · props.js · avatar.js). 무거운 파일은 prepare 때 불러옴 → 하나가 고장 나도 큰 화면(host.js)은 그대로 돌아감
 
 // ---------- 고치기 쉬운 숫자 ----------
-const TOTAL = 12.2;               // 다시 보기 전체 길이 (초). 서버의 P.REVEAL(13초)보다 짧게
-const ONE = 6;                    // 한 사람 장면이 아무리 길어도 이만큼
+const SEC = 13, TAIL = 0.8;        // 다시 보기 길이 (초): 서버가 준 시간(data.sec, 안 알려 주면 SEC)보다 TAIL만큼 일찍 끝냄
+const ONE = [2, 6];             // 한 사람 장면의 가장 짧은 · 가장 긴 길이. 시간이 모자라면 더 짧게 하지 않고 장면 수를 줄임 (글을 읽을 수 있게)
 const FIN = [4.6, 4.6, 3.4, 2.9, 2.6, 2.6, 2.2]; // 마지막 '다 같이' 장면 길이 (숨은 사람 0 · 1 · 2 … 명일 때)
-const POP = 0.46;                 // 장면의 이쯤에서 물건 → 사람
+const POP = 0.46, READ = [0.85, 1.5]; // 장면의 이쯤에서 물건 → 사람. 짧은 장면에서는 앞을 READ[0]초까지 줄여서 나타난 뒤 글 읽을 시간 READ[1]초를 남김
+const POD = [[5.3, 1.72], [5.3, 1.72], [6.5, 1.4], [7.2, 1.2]]; // 시상대 카메라: [거리, 보는 높이]. 1 · 2 · 3명 · 넷부터. 이름표는 위의 큰 이름 밑에, 시상대는 아래 순위표 위에 (순위표는 넷까지 길어짐)
 const FADE = [900, 240];          // 장면이 겹쳐 넘어가는 시간 (ms): 도는 영상 · 다시 보기
 const IDLE_FPS = 30, MAX_PX = 2.3e6, LITE_PX = 1.1e6; // 도는 영상은 30장이면 충분 (맥북이 안 뜨거워지게) · 한 번에 그리는 점 수
 const CENTER = 0.36;              // 다시 보기의 주인공이 오는 가로 자리 (0 왼쪽 ~ 1 오른쪽). 오른쪽에 결과 칸이 있어서 왼쪽으로 치우침
@@ -95,7 +97,7 @@ export function makeStage(root, opt = {}) {
 
   let ok = false, lite = false, gen = 0, tries = 0, last = null; // last: 지금(또는 마지막으로) 시킨 일 → 다시 지은 뒤 이어서 함
   let cv, ghost, gctx, renderer, scene, camera, C, S, W, FX, sight, shades, raf = 0, W0 = 0, H0 = 0, quality = 1, view = null;
-  let mode = null, prev = 0, slow = 0, frames = 0, zone = 'all', doomed = null;
+  let mode = null, prev = 0, slow = 0, frames = 0, sum = 0, pace = 0, base = 0, full = 1, zone = 'all', doomed = null, later = null; // later: 다시 보기 중에 바꾼 '가벼운 그래픽' (끝난 뒤에 다시 지음)
 
   // ---------- 준비 ----------
   function canvas() { const c = document.createElement('canvas'); Object.assign(c.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', opacity: '0', pointerEvents: 'none' }); root.appendChild(c); return c; }
@@ -114,23 +116,27 @@ export function makeStage(root, opt = {}) {
       await pump(C.steps(), 0.06, 0.6, 1500); if (my !== gen) return false;
       await pump((function* () { sight = yield* makeSight(scene); })(), 0.6, 0.68, 60); if (my !== gen) return false;
       if (PROPS) try { S = PROPS.makeProps(scene, { lite }); } catch (e) { S = null; console.warn('물건을 못 만듦:', e); }
-      FX = effects(); shades = AV.makeShadows(16); shades.mesh.visible = false; scene.add(shades.mesh); const show = [FX.bits, FX.arrow, FX.podium, shades.mesh]; if (S && S.group) show.push(S.group);
+      FX = effects(); shades = AV.makeShadows(16); shades.mesh.visible = false; scene.add(shades.mesh); const show = [FX.bits, FX.arrow, FX.podium, shades.mesh, card('가', '#ffffff', 'name')]; if (S && S.group) show.push(S.group);
       for (let i = 0, left = new Set(AV.STYLES); left.size && i < 400; i++) { const name = 'a' + i, st = AV.lookOf({ name }).style; if (!left.delete(st)) continue; const a = AV.makeCharacter({ name }, '#ffffff', { lite }); if (left.size) a.dispose(); else show.push(a.group); await rest(); if (my !== gen) return false; } // 머리 모양 여덟을 미리 만들어 둠
-      await pump(C.warm(show), 0.68, 0.99, 700); if (my !== gen) return false;
-      camera.near = 0.1; camera.updateProjectionMatrix(); renderer.info.autoReset = true; ok = true; doomed = null; tell(1); return true;
+      await pump(C.warm(show), 0.68, 0.99, 700); if (my !== gen) return false; // (이름표 하나는 셰이더를 만들어 두려고 넣은 것. 치우면 셰이더도 같이 버려져서 그대로 둠)
+      camera.near = 0.1; camera.updateProjectionMatrix(); renderer.info.autoReset = true; pace = await beat(); if (my !== gen) return false; ok = true; doomed = null; tell(1); return true;
     } catch (e) { if (my === gen) { console.warn('큰 화면 3D를 켤 수 없음:', e); clear(); } return false; }
   }
   function clear() {
     cancelAnimationFrame(raf); raf = 0; mode = null; ok = false; endRun(false);
     const free = (f) => { try { f(); } catch { /* 이미 끊긴 그림판 */ } };
     if (S) free(() => S.dispose()); if (FX) free(() => FX.dispose()); if (C) free(() => C.dispose()); if (renderer) free(() => { renderer.dispose(); if (!renderer.getContext().isContextLost()) renderer.forceContextLoss(); });
-    if (cv) cv.remove(); if (ghost) ghost.remove(); S = FX = C = sight = renderer = scene = camera = cv = ghost = gctx = shades = null; W0 = H0 = 0; quality = 1; view = null;
+    if (cv) cv.remove(); if (ghost) ghost.remove(); S = FX = C = sight = renderer = scene = camera = cv = ghost = gctx = shades = null; W0 = H0 = 0; quality = 1; pace = base = 0; view = null;
   }
   // 3D가 고장 남: 다시 보기 중이었으면 바로 끝난 것으로 하고, 화면을 비운 뒤 두 번까지 다시 지어 봄
   function die(why) {
     if (!renderer && !ok) return; console.warn('큰 화면 3D 멈춤:', why); const fin = run, lt = lite; run = null; clear(); if (fin) fin.end();
     if (last && tries++ < 2 && !doomed) doomed = setTimeout(async () => { doomed = null; const want = last; if (await prepare(lt) && last === want && want && want.k !== 'replay') (want.k === 'idle' ? idle : podium)(want.a); }, 1500);
   }
+
+  // '가벼운 그래픽'을 바꿈: 다시 지은 뒤 하던 일을 이어서 함 (그동안은 도면이 보임). 다시 보기는 처음부터 할 수 없으니 끝난 뒤에
+  function rebuild(b) { const want = last; lite = b; if (ok) prepare(lite).then((y) => { if (y && last === want && want && want.k !== 'replay') (want.k === 'idle' ? idle : podium)(want.a); }); }
+  function relite() { const b = later; later = null; if (b === null || b === lite) return false; rebuild(b); return true; }
 
   // ---------- 크기 ----------
   function size(force) {
@@ -140,14 +146,23 @@ export function makeStage(root, opt = {}) {
   }
   // 화면 가운데를 옆으로 옮김 (오른쪽 결과 칸을 피해)
   function lens() { camera.aspect = W0 / H0; if (view) camera.setViewOffset(W0, H0, Math.round(W0 * (0.5 - view)), 0, W0, H0); else if (camera.view) camera.clearViewOffset(); camera.updateProjectionMatrix(); }
-  // 버거우면 선명도를 낮춤. 다시 올리지는 않음 (왔다 갔다 하면 더 거슬림)
-  function tune(gap, want) { if (gap > 400 || document.hidden) return; frames++; slow += gap > want * 1.5 ? 1 : 0; if (frames < 45) return; if (slow > 22 && quality > 0.5) { quality = Math.max(0.5, quality - 0.16); size(true); } frames = slow = 0; }
+  // 이 화면이 원래 몇 ms마다 한 장을 보여 주는지 (아무것도 안 그리면서 잼). 초당 30장짜리 TV나 절전 중인 맥북은 33 → 느려도 그림 탓이 아님
+  const beat = () => new Promise((yes) => { const L = []; let p = 0; const f = (t) => { if (p) L.push(t - p); p = t; if (L.length < 15) requestAnimationFrame(f); else yes(L.sort((a, b) => a - b)[3]); }; requestAnimationFrame(f); setTimeout(() => yes(0), 1500); }); // (가려진 창에서는 안 재짐)
+  // 버거우면 선명도를 한 칸씩 낮춤. 두 칸을 낮춰도 빨라지지 않으면 그림 탓이 아니라 화면이 느려진 것이니 되돌리고, 그때부터는 그 빠르기를 보통으로 침 (흐리게만 되니까)
+  function tune(gap, want) {
+    if (gap > 400 || document.hidden) return; frames++; sum += gap; if (gap > Math.max(want, pace) * 1.5) slow++; if (frames < 45) return;
+    const avg = sum / frames, bad = slow > 22; frames = slow = sum = 0; pace = Math.min(pace, avg); if (!bad) { base = 0; return; }
+    if (!base) { base = avg; full = quality; } else if (quality < full - 0.3 && avg > base * 0.9) { quality = full; pace = avg; base = 0; return size(true); }
+    if (quality > 0.5) { quality = Math.max(0.5, quality - 0.16); size(true); }
+  }
+  // 새 장면을 시작할 때만 한 칸 올려 봄 (잠깐 버벅인 것 때문에 끝까지 흐리지 않게. 보는 중에 왔다 갔다 하면 더 거슬림)
+  function fresh() { frames = slow = sum = base = 0; if (quality < 1) { quality = Math.min(1, quality + 0.16); size(true); } }
 
   // ---------- 돌리기 ----------
   function start(m) { mode = m; if (!raf) { prev = clock(); raf = requestAnimationFrame(loop); } }
   function loop() {
     raf = requestAnimationFrame(loop); const now = clock(), gap = now - prev, want = mode === 'idle' || mode === 'podium' ? 1000 / IDLE_FPS : 1000 / 60; if (gap < want - 3) return; prev = now;
-    try { frame(now, Math.min(0.1, gap / 1000)); if (renderer) tune(gap, want); } catch (e) { die(e); }
+    try { if (renderer) tune(gap, want); frame(now, Math.min(0.1, gap / 1000)); } catch (e) { die(e); }
   }
   function frame(now, dt) {
     if (!ok || !mode) return; size();
@@ -167,8 +182,8 @@ export function makeStage(root, opt = {}) {
   // ---------- 도는 영상 ----------
   const I = { list: [], left: [], cur: null, t0: 0, len: [] }, A = [0, 0, 0], B = [0, 0, 0];
   function idle(a) {
-    last = { k: 'idle', a }; endRun(false); if (!ok) return; const z = a && R.ZONES[a.zone] ? a.zone : 'all';
-    try { if (mode && mode !== 'idle') dissolve(FADE[0]); hideAll(); if (view) { view = null; lens(); } camera.near = 0.1; if (z !== zone || !I.list.length || mode !== 'idle') { zone = z; C.setZone(z); I.list = shotsFor(z); I.left = []; I.cur = null; } start('idle'); } catch (e) { die(e); }
+    last = { k: 'idle', a }; endRun(false); if (relite() || !ok) return; const z = a && R.ZONES[a.zone] ? a.zone : 'all';
+    try { if (mode !== 'idle') fresh(); if (mode && mode !== 'idle') dissolve(FADE[0]); hideAll(); if (view) { view = null; lens(); } camera.near = 0.1; if (z !== zone || !I.list.length || mode !== 'idle') { zone = z; C.setZone(z); I.list = shotsFor(z); I.left = []; I.cur = null; } start('idle'); } catch (e) { die(e); }
   }
   function nextShot(now) {
     if (!I.left.length) { I.left = I.list.slice(); for (let i = I.left.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [I.left[i], I.left[j]] = [I.left[j], I.left[i]]; } }
@@ -206,10 +221,10 @@ export function makeStage(root, opt = {}) {
     const put = (x, y, z, vx, vy, vz, s, life, g, flat, col) => { const o = p[n = (n + 1) % N]; Object.assign(o, { on: true, x, y, z, vx, vy, vz, s, t: 0, life, g, flat, a: Math.random() * 9 }); o.col = o.col || new THREE.Color(); o.col.set(col); };
     // 여기 있다는 화살표
     const sh = new THREE.Shape([[0, 0], [0.3, 0.36], [0.13, 0.36], [0.13, 0.72], [-0.13, 0.72], [-0.13, 0.36], [-0.3, 0.36]].map(([x, y]) => new THREE.Vector2(x, y))), arrow = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.12, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1 }).translate(0, 0, -0.06), new THREE.MeshLambertMaterial({ color: '#ffc21a', emissive: '#8a5a00' })); arrow.visible = false; scene.add(arrow);
-    // 시상대 셋
-    const podium = new THREE.Group(); podium.visible = false; scene.add(podium); const bg = new THREE.CylinderGeometry(0.62, 0.68, 1, 28).translate(0, 0.5, 0); for (const c of ['#ffcf3f', '#d5dbe6', '#d9965a']) podium.add(new THREE.Mesh(bg, new THREE.MeshLambertMaterial({ color: c })));
+    // 시상대: 금 · 은 · 동 (공동 등수가 있으면 같은 것이 여럿이라 넉넉히)
+    const podium = new THREE.Group(); podium.visible = false; scene.add(podium); const bg = new THREE.CylinderGeometry(0.62, 0.68, 1, 28).translate(0, 0.5, 0), medal = ['#ffcf3f', '#d5dbe6', '#d9965a'].map((c) => new THREE.MeshLambertMaterial({ color: c })); for (let i = 0; i < 8; i++) podium.add(new THREE.Mesh(bg, medal[i % 3]));
     return {
-      bits, arrow, podium,
+      bits, arrow, podium, medal,
       puff(x, y, z, r, col = '#ffffff') { for (let i = 0; i < 20; i++) { const a = Math.random() * TAU, v = 0.8 + Math.random() * 1.5; put(x + Math.cos(a) * r * 0.5, y + Math.random() * 0.9, z + Math.sin(a) * r * 0.5, Math.cos(a) * v, 0.3 + Math.random() * 1.1, Math.sin(a) * v, 0.1 + Math.random() * 0.13, 0.4 + Math.random() * 0.3, -0.6, 0, i % 4 ? '#ffffff' : col); } },
       confetti(x, y, z, num = 34, wide = 0.5) { const L = ['#ff5a59', '#ffc21a', '#3ddc5b', '#46a0ff', '#b06cff', '#ffffff']; for (let i = 0; i < num; i++) { const a = Math.random() * TAU, v = 0.4 + Math.random() * 1.5; put(x + Math.cos(a) * wide * Math.random(), y, z + Math.sin(a) * wide * Math.random(), Math.cos(a) * v, 2.2 + Math.random() * 2.4, Math.sin(a) * v, 0.045 + Math.random() * 0.03, 1.3 + Math.random() * 0.9, 5.2, 1, L[i % 6]); } },
       tick(dt) {
@@ -218,7 +233,7 @@ export function makeStage(root, opt = {}) {
         bits.count = c; bits.visible = c > 0; if (c) { bits.instanceMatrix.needsUpdate = true; bits.instanceColor.needsUpdate = true; }
       },
       clear() { for (const o of p) o.on = false; bits.count = 0; bits.visible = arrow.visible = podium.visible = false; },
-      dispose() { bits.dispose(); geo.dispose(); mat.dispose(); arrow.geometry.dispose(); arrow.material.dispose(); bg.dispose(); for (const m of podium.children) m.material.dispose(); },
+      dispose() { bits.dispose(); geo.dispose(); mat.dispose(); arrow.geometry.dispose(); arrow.material.dispose(); bg.dispose(); for (const m of medal) m.dispose(); },
     };
   }
 
@@ -287,17 +302,19 @@ export function makeStage(root, opt = {}) {
     o.x = lerp(p[1], q[1], k); o.y = lerp(p[2], q[2], k); o.z = lerp(p[3], q[3], k); o.yaw = p[4] + wrap(q[4] - p[4]) * k; o.as = p[5]; o.rot = p[6]; o.role = p[7]; o.sit = p[8]; return TYPES[o.as] || o.as === -1 ? o : ((o.as = -1), o);
   }
   const tie = (t) => t.split(' · ').map((q) => q.replace(/ /g, '\u00a0')).join(' · '); // 줄이 바뀌면 가운뎃점에서만
+  const long = (v) => (v < 60 ? v + '초' : Math.floor(v / 60) + '분' + (v % 60 ? ' ' + v % 60 + '초' : ''));
   const num = (...a) => a.every((v) => typeof v === 'number' && Number.isFinite(v));
   function replay(data, cb = {}) {
     last = { k: 'replay' }; endRun(false); let done = false, dog = 0;
     const caption = (t) => { try { if (cb.onCaption) cb.onCaption(t); } catch (e) { console.warn(e); } }, me = {
-      step: null,
+      step: null, sec: clamp((data && num(data.sec) ? data.sec : SEC) - TAIL, 3, 30),
+      shot(id) { try { if (cb.onShot) cb.onShot(id); } catch (e) { console.warn(e); } },
       tell() { if (done) return; done = true; clearTimeout(dog); caption(null); try { if (cb.onDone) cb.onDone(); } catch (e) { console.warn(e); } }, // 다 보여 줌. 그림은 마지막 장면을 이어 감 (다음 지시가 올 때까지 멈춰 보이지 않게)
       end(call = true) { clearTimeout(dog); if (run === me) run = null; if (mode === 'replay') mode = null; if (call) me.tell(); else if (!done) { done = true; caption(null); } },
     };
     run = me; if (!ok) { setTimeout(() => me.end(), 0); return; }
-    if (!opt.clock) dog = setTimeout(() => me.tell(), (TOTAL + 1.6) * 1000); // 창이 가려져 그림이 멈춰도 제때 끝냄
-    try { if (mode) dissolve(FADE[1] * 2); direct(data || {}, me, caption); start('replay'); } catch (e) { die(e); }
+    if (!opt.clock) dog = setTimeout(() => me.tell(), (me.sec + 1.6) * 1000); // 창이 가려져 그림이 멈춰도 제때 끝냄
+    try { fresh(); if (mode) dissolve(FADE[1] * 2); direct(data || {}, me, caption); start('replay'); } catch (e) { die(e); }
   }
   function direct(d, me, caption) {
     const tracks = d.tracks || {}, ev = Array.isArray(d.ev) ? d.ev.filter((e) => e && num(e.t)) : [], hide = num(d.hide) ? d.hide : P.HIDE, names = new Map((d.players || []).filter(Boolean).map((p) => [String(p.id), p]));
@@ -313,21 +330,23 @@ export function makeStage(root, opt = {}) {
       return { id, live, by, t, sec: Math.max(0, Math.round(num(s.t) ? s.t : t - hide)), as: TYPES[s.as] ? s.as : -1, x: s.x, y: s.y, z: s.z, place: s.place || R.placeOf(W, s.x, s.y, s.z) };
     });
     let shots = list.filter((s) => !s.live).sort((a, b) => a.t - b.t).concat(list.filter((s) => s.live).sort((a, b) => (b.as >= 0) - (a.as >= 0) || a.x - b.x));
-    if (shots.length > 8) { const live = shots.filter((s) => s.live).slice(-8); shots = shots.filter((s) => !s.live).slice(live.length - 8 || shots.length).concat(live); }
-    const n = shots.length, fin = FIN[Math.min(n, FIN.length - 1)], sum = shots.reduce((a, s) => a + (s.live ? 1.2 : 1), 0) || 1, unit = Math.min(ONE / (n === 1 && shots[0].live ? 1.2 : 1), (TOTAL - fin) / sum); let T = 0;
-    for (const s of shots) { s.t0 = T; s.dur = unit * (s.live ? 1.2 : 1); s.pop = s.dur * POP; T += s.dur; }
-    const total = T + fin, alive = list.filter((s) => s.live).length, best = (d.rows || []).filter((r) => r && num(r.gain) && names.has(String(r.id))).sort((a, b) => b.gain - a.gain)[0];
-    const finText = (!list.length ? '다음 판 준비!' : !alive ? '모두 찾았어요!' : alive === list.length ? '아무도 안 들켰어요!' : `${alive}명이 끝까지 안 들켰어요!`) + (best && best.gain > 0 ? ` · 이번 판 1등 ${cutName(names.get(String(best.id)).name, 9)}` : '');
+    // 저마다 ONE[0]초는 보이게. 시간이 모자라면 일찍 들킨 사람부터, 모두 안 들켰으면 변신 안 한 사람부터 뺌 (옆의 결과 칸에는 다 나옴)
+    let n, fin, unit, T = 0; for (;;) {
+      n = shots.length; fin = Math.min(FIN[Math.min(n, FIN.length - 1)], me.sec * 0.45); const low = n && shots[0].live ? 1.2 : 1; // 가장 짧은 장면
+      unit = Math.min(ONE[1] / (n === 1 ? low : 1), (me.sec - fin) / (shots.reduce((a, s) => a + (s.live ? 1.2 : 1), 0) || 1)); if (n < 2 || unit * low >= ONE[0]) break; if (shots[0].live) shots.pop(); else shots.shift();
+    }
+    for (const s of shots) { s.t0 = T; s.dur = unit * (s.live ? 1.2 : 1); s.pop = Math.min(s.dur * POP, Math.max(READ[0], s.dur - READ[1])); T += s.dur; }
+    const total = T + fin, alive = list.filter((s) => s.live).length;
     const found = card('찾았다!', '', 'say'), hi = card('메롱~', '', 'say'), phew = card('코앞이었는데!', '', 'say'); scene.add(found, hi, phew); const quit = me.end; me.end = (c) => { me.end = quit; found.userData.free(); hi.userData.free(); phew.userData.free(); if (S) S.glow(null); quit(c); };
 
     let t0 = null, cur = -1, popped = false; const o = {}, w1 = {}, fx = { x: 0, y: 0, z: 0 };
     function cutTo(i) {
       if (cur >= 0) dissolve(FADE[1]); cur = i; popped = false; found.visible = hi.visible = phew.visible = FX.arrow.visible = false; if (S) S.glow(null); for (const c of cast.values()) { c.tag.visible = false; c.x = null; c.av.group.scale.setScalar(1); }
-      if (i >= n) { G.fin = fin; group(order(), false, zone === 'dasan' ? -1 : zone === 'chungmu' ? 1 : shots.length && shots[n - 1].x < 0 ? -1 : 1); caption(tie(finText)); confetti(40, 1.2); say('found'); return; }
+      if (i >= n) { G.fin = fin; group(order(), false, zone === 'dasan' ? -1 : zone === 'chungmu' ? 1 : shots.length && shots[n - 1].x < 0 ? -1 : 1); me.shot(null); caption(d.fin ? tie(d.fin) : null); if (list.some((s) => s.live || s.by)) { confetti(40, 1.2); say('found'); } return; }
       const s = shots[i], h = s.as >= 0 ? TYPES[s.as].h : (sample(tracks[s.id], s.t - 0.05, o) || {}).sit ? P.SIT_H : P.H, withs = [];
       if (!s.live && s.by) for (const back of [0.05, 0.7]) if (sample(tracks[s.by], s.t - back, w1) && Math.hypot(w1.x - s.x, w1.z - s.z) < 9 && Math.abs(w1.y - s.y) < 2) withs.push({ x: w1.x, y: w1.y, z: w1.z, k: 1 });
       for (const p of cast.values()) if (p.id !== s.id && p.id !== s.by && sample(tracks[p.id], s.t, w1) && w1.as < 0 && Math.hypot(w1.x - s.x, w1.z - s.z) < 7 && Math.abs(w1.y - s.y) < 2) withs.push({ x: w1.x, y: w1.y, z: w1.z, k: w1.role === 1 && s.live ? 0.5 : 0 });
-      s.h = h; s.bush = R.bushAt(W, s.x, s.z, s.y); s.cam = pickCam(s.x, s.y, s.z, h, s.bush, withs); fx.x = fx.z = 0; camera.near = s.cam.near; caption(s.place); st.last = s;
+      s.h = h; s.bush = R.bushAt(W, s.x, s.z, s.y); s.up = s.as >= 0 ? h : s.bush >= 0 ? 2.15 : h + 0.15; s.cam = pickCam(s.x, s.y, s.z, h, s.bush, withs); fx.x = fx.y = fx.z = 0; camera.near = s.cam.near; caption(s.place); st.last = s;
     }
     // 끝까지 안 들킨 사람에게 술래가 가장 가까이 왔을 때의 거리 (숨은 자리에 있는 동안)
     function closest(s) { const L = tracks[s.id], a = {}, b = {}; if (!L || !L.length) return 99; let m = 99; for (let t = Math.max(hide, L[0][0]); t <= end; t += 0.25) { if (!sample(L, t, a) || Math.hypot(a.x - s.x, a.z - s.z) > 0.8) continue; for (const id in tracks) if (id !== s.id && sample(tracks[id], t, b) && b.role === 1 && Math.abs(b.y - a.y) < 1.5) m = Math.min(m, Math.hypot(b.x - a.x, b.z - a.z)); } return m; }
@@ -342,8 +361,8 @@ export function makeStage(root, opt = {}) {
       const s = shots[i], u = T1 - s.t0, k = u - s.pop, t = s.live ? s.t : Math.min(s.t - 0.02, s.t + k), hero = cast.get(s.id); st.k = k;
       // 카메라: 살짝 돌면서 다가가다가, 나타나는 순간 확 당김
       const c = s.cam, e = u / s.dur, q = c.at(c.az + c.turn * (e * 2 - 1), c.el, c.wide ? c.d * lerp(1.14, 1, ease(e * 1.4)) : c.d), punch = k > 0 ? spring(k / 0.5) : 0; camera.position.set(q[0], q[1], q[2]); setFov(c.fov * (1 - 0.05 * punch));
-      const ly = lerp(Math.min(1, s.h * 0.55 + 0.25), clamp(2.55 - 0.64 * (c.d - (s.bush >= 0 ? map.bushes[s.bush].r + 0.5 : 0)) * Math.tan(c.fov * 0.95 * Math.PI / 360), 1, 1.75), ease(k / 0.25)); // 이름표가 위 제목에 안 닿게
-      aimAt(s.x + fx.x, s.y + ly, s.z + fx.z);
+      const hd = Math.hypot(q[0] - s.x - fx.x, q[2] - s.z - fx.z), z1 = Math.max(0.5, c.d / 6), cy = q[1] - s.y - fx.y, ly = lerp(Math.max(Math.min(1, s.h * 0.55 + 0.25), under(s.up + 0.38 + 0.75 * z1, hd, cy, 0.17, c.fov)), Math.max(1, under(2.22, hd, cy, 0.26, c.fov * 0.95)), ease(k / 0.25)); // 화살표와 이름표가 위 제목에 안 닿게
+      aimAt(s.x + fx.x, s.y + fx.y + ly, s.z + fx.z);
       // 다른 사람들은 그때 있던 자리에
       for (const p of cast.values()) {
         if (p === hero) continue; const f = sample(tracks[p.id], t, o), near = f && Math.hypot(f.x - s.x, f.z - s.z) < 30 && Math.hypot(f.x - camera.position.x, f.z - camera.position.z) > 0.9; if (!near) { p.av.group.visible = false; if (S) S.drop('u' + p.id); p.x = null; continue; }
@@ -352,11 +371,11 @@ export function makeStage(root, opt = {}) {
       }
       // 주인공
       const f = s.live || k > 0 ? null : sample(tracks[s.id], t, o), hx = f ? f.x : s.x, hy = f ? f.y : s.y, hz = f ? f.z : s.z, far = Math.hypot(hx - s.x, hz - s.z), g = k > 0 && s.bush >= 0 ? leap(s) : null, e6 = Math.min(1, dt * 6); // 움직이면 조금 따라가고, 덤불에서 뛰어나오면 그 자리를 봄
-      fx.x += ((g ? g[0] - s.x : far < 6 ? (hx - s.x) * 0.5 : 0) - fx.x) * e6; fx.z += ((g ? g[1] - s.z : far < 6 ? (hz - s.z) * 0.5 : 0) - fx.z) * e6;
-      if (k > 0 && !popped) { popped = true; if (s.as >= 0 || s.bush >= 0) FX.puff(s.x, s.y + 0.1, s.z, 0.5, hero.color); if (s.live) FX.confetti(s.x, s.y + 1.5, s.z); if (S) S.glow(null); caption(tie(`${s.place} · ${s.as >= 0 ? TYPES[s.as].name : s.bush >= 0 ? '덤불 속' : '그냥 숨기'} · ${s.live ? '끝까지 안 들킴!' : s.by ? `${s.sec}초 만에 ${cutName(names.get(s.by).name, 8)}에게 들킴` : '중간에 나갔어요'}`)); if (s.as >= 0) say('unmorph'); say(s.live ? 'found' : 'caught'); }
+      fx.x += ((g ? g[0] - s.x : far < 6 ? (hx - s.x) * 0.5 : 0) - fx.x) * e6; fx.z += ((g ? g[1] - s.z : far < 6 ? (hz - s.z) * 0.5 : 0) - fx.z) * e6; fx.y += ((far < 6 ? hy - s.y : 0) - fx.y) * e6;
+      if (k > 0 && !popped) { popped = true; me.shot(s.id); if (s.as >= 0 || s.bush >= 0) FX.puff(s.x, s.y + 0.1, s.z, 0.5, hero.color); if (s.live) FX.confetti(s.x, s.y + 1.5, s.z); if (S) S.glow(null); caption(tie(`${s.place} · ${s.as >= 0 ? TYPES[s.as].name : s.bush >= 0 ? '덤불 속' : '변신 없이'} · ${s.live ? '끝까지 안 들킴!' : s.by ? `${long(s.sec)} 만에 ${cutName(names.get(s.by).name, 8)}에게 들킴` : '중간에 나갔어요'}`)); if (s.as >= 0) say('unmorph'); say(s.live ? 'found' : 'caught'); }
       const as = f ? f.as : s.as, pre = k <= 0;
       if (as >= 0 && S && (pre || k < 0.1)) S.move('u' + s.id, as, hx, hy, hz, f ? f.rot : rotOf(tracks[s.id], s.t), pre ? 1 : 1 - k / 0.1); else if (S) S.drop('u' + s.id);
-      const tease = pre && u > s.pop * 0.4; if (S && as >= 0) S.glow(tease ? 'u' + s.id : null); const ah = (as >= 0 ? TYPES[as].h : f && !f.sit ? P.H + 0.15 : s.bush >= 0 ? 2.15 : s.h + 0.15); FX.arrow.visible = tease; if (tease) { const z1 = Math.max(0.5, c.d / 6); FX.arrow.position.set(hx, hy + ah + 0.18 + Math.abs(Math.sin(u * 7)) * 0.2, hz); FX.arrow.rotation.y = Math.atan2(camera.position.x - hx, camera.position.z - hz) + Math.sin(u * 3) * 0.3; FX.arrow.scale.setScalar(z1); }
+      const tease = pre && u > s.pop * 0.4; if (S && as >= 0) S.glow(tease ? 'u' + s.id : null); const ah = as >= 0 ? TYPES[as].h : f && !f.sit ? P.H + 0.15 : s.up; FX.arrow.visible = tease; if (tease) { FX.arrow.position.set(hx, hy + ah + 0.18 + Math.abs(Math.sin(u * 7)) * 0.2, hz); FX.arrow.rotation.y = Math.atan2(camera.position.x - hx, camera.position.z - hz) + Math.sin(u * 3) * 0.3; FX.arrow.scale.setScalar(z1); }
       if (pre && as >= 0 && S) { hero.av.group.visible = false; hero.x = null; }
       else {
         let x = hx, z = hz; if (g) { x = lerp(hx, g[0], ease(k / 0.3)); z = lerp(hz, g[1], ease(k / 0.3)); } // 덤불에서는 카메라 쪽으로 뛰어나옴
@@ -364,48 +383,57 @@ export function makeStage(root, opt = {}) {
         stand(hero, x, hy, z, hero.face, pre ? (f ? f.sit : s.h < 1.2) ? 'sit' : 'run' : s.live ? 'cheer' : s.by ? 'turn' : 'run', false, dt, k > 0 && s.as >= 0 ? spring((k + 0.02) / 0.42) : 1);
         if (k > 0) { hero.tag.userData.at(x, hy + 2.02 + (s.live ? 0.12 : 0.2), z, 0.088, spring((k - 0.06) / 0.4)); }
       }
-      const who = s.by && !s.live ? cast.get(s.by) : null; if (who && who.av.group.visible && k > 0 && s.dur > 1 && s.bub === undefined) s.bub = bubble(who, s);
-      if (who && who.av.group.visible && k > 0 && s.bub) found.userData.at(who.x, who.y + 2.0, who.z, 0.085, k < 1.1 ? spring(k / 0.3) : 0); else found.visible = false;
+      const who = s.by && !s.live ? cast.get(s.by) : null; if (who && who.av.group.visible && k > 0 && s.dur > 1 && s.bub === undefined) s.bub = bubble(who, s, 0.085 * found.userData.as, 0.088 * hero.tag.userData.as);
+      if (who && who.av.group.visible && k > 0 && s.bub) found.userData.at(s.bub[0], who.y + 2.0, s.bub[1], 0.085, k < 1.1 ? spring(k / 0.3) : 0); else found.visible = false;
       if (s.live && k > 0.45 && s.dur > 1.6) { if (s.close === undefined) s.close = closest(s); const g = Math.atan2(camera.position.x - hero.x, camera.position.z - hero.z), side = s.x1 || (s.x1 = sight.hit(hero.x, hero.y + 1.4, hero.z, hero.x + Math.cos(g) * 1.6, hero.y + 1.4, hero.z - Math.sin(g) * 1.6) ? -1 : 1); (s.close < 1.9 ? phew : hi).userData.at(hero.x + Math.cos(g) * side * 1.02, hero.y + 1.5, hero.z - Math.sin(g) * side * 1.02, 0.075, spring((k - 0.45) / 0.3)); } // 머리 옆에
       FX.tick(dt); shades.end();
     };
   }
+  // 높이 y인 것이 화면 위에서 at(0~1)만큼 내려온 곳에 보이려면 카메라가 볼 높이. d: 카메라까지 가로 거리, cy: 카메라 높이
+  const under = (y, d, cy, at, fov) => cy + d * Math.tan(Math.atan2(y - cy, d) - Math.atan((1 - 2 * at) * Math.tan(fov * Math.PI / 360)));
   const rotOf = (L, t) => { const o = {}; return sample(L, t - 0.05, o) ? o.rot : 0; }, yawOf = (L, t) => { const o = {}; return sample(L, t, o) ? o.yaw : 0; };
-  // 술래 말풍선을 띄울지: 술래가 안 가리고, 화면 왼쪽(결과 칸 밖)에 있고, 이름표와 안 겹칠 때만
+  // 술래 말풍선을 띄울 자리 [x, z]: 술래가 안 가리고 화면 왼쪽(결과 칸 밖)에 있을 때만. 이름표와 겹치면 옆으로 조금 비키고, 많이 비켜야 하면 안 띄움(null)
   const _p = [0, 0]; function spot(x, y, z) { const v = B3 || (B3 = new THREE.Vector3()); v.set(x, y, z).project(camera); _p[0] = (v.x + 1) / 2; _p[1] = v.z; return _p; }
-  let B3 = null; function bubble(w, s) { camera.updateMatrixWorld(); const c = camera.position; if (sight.hit(c.x, c.y, c.z, w.x, w.y + 1.45, w.z) || Math.hypot(w.x - c.x, w.z - c.z) < 1.6) return false; const [a, z] = spot(w.x, w.y + 1.9, w.z), b = spot(s.x, s.y + 1.9, s.z)[0]; return z < 1 && a > 0.05 && a < (view ? 0.62 : 0.95) && Math.abs(a - b) > 0.065; }
+  let B3 = null; function bubble(w, s, say, tag) { // say · tag: 말풍선 · 이름표의 너비 (화면 높이의 몇 배)
+    camera.updateMatrixWorld(); const c = camera.position; if (sight.hit(c.x, c.y, c.z, w.x, w.y + 1.45, w.z) || Math.hypot(w.x - c.x, w.z - c.z) < 1.6) return null; let [a, z] = spot(w.x, w.y + 1.9, w.z); const b = spot(s.x, s.y + 1.9, s.z)[0], asp = W0 / H0, half = say / asp / 2, need = half + tag / asp / 2 + 0.006, d = Math.hypot(w.x - c.x, w.z - c.z), m = 2 * d * Math.tan(camera.fov * Math.PI / 360) * asp; // m: 화면 너비만큼이 그 거리에서 몇 m인지
+    const go = Math.abs(a - b) < need ? (a < b ? b - need : b + need) - a : 0; a += go; if (z >= 1 || a - half < 0.01 || a + half > (view ? 0.68 : 0.99) || Math.abs(go * m) > 0.8) return null; const e = camera.matrixWorld.elements, l = Math.hypot(e[0], e[2]) || 1; return [w.x + e[0] / l * go * m, w.z + e[2] / l * go * m]; }
   // 덤불 밖으로 뛰어나올 자리 (카메라 쪽부터)
   function leap(s) { if (s.out) return s.out; const b = map.bushes[s.bush], a0 = Math.atan2(camera.position.x - b.x, camera.position.z - b.z); for (const a of [0, 0.4, -0.4, 0.9, -0.9]) { const x = b.x + Math.sin(a0 + a) * (b.r + 0.55), z = b.z + Math.cos(a0 + a) * (b.r + 0.55); if (!R.bodyHit(W, x, z, s.y, 0.35) && R.clear(W, s.x, s.y + 1, s.z, x, s.y + 1, z)) return (s.out = [x, z]); } return (s.out = [s.x, s.z]); }
 
   // ---------- 다 같이 ----------
   const G = { list: [], pod: false, t0: 0, side: 1, z: 2.5 };
-  // 로비의 큰 계단 앞에 가운데부터 좌우로 늘어섬. side: 1 충무관 · -1 다산관, pod: 앞의 셋은 시상대에
+  // 로비의 큰 계단 앞에 가운데부터 좌우로 늘어섬. side: 1 충무관 · -1 다산관, pod: 1 · 2 · 3등은 시상대에
   function group(list, pod, side) {
     if (S) S.set([]); G.list = []; G.pod = pod; G.t0 = clock(); G.side = side; camera.near = 0.1; const n = list.length, row = n > 8 ? Math.ceil(n / 2) : n, gap = G.gap = Math.min(1.25, 6.5 / Math.max(1, row - 1)), cx = side * 24; BACK[0][2] = G.z + clamp(3.4 + row * 0.36, 4.3, 6.2) + (n > row && !pod ? 1 : 0); // 적으면 더 가까이서
     list.forEach((c, i) => { const r = Math.floor(i / row), m = r ? n - row : row, j = i % row, x = (j % 2 ? -1 : 1) * Math.ceil(j / 2) * gap + (m % 2 ? 0 : gap / 2); G.list.push({ c, x: cx + x, y: 0, z: G.z - 0.15 * Math.abs(x) + r * 1.15, i, up: (r ? -2.36 : 0) + (n > 5 && Math.ceil(j / 2) % 2 ? (r ? -0.27 : 0.32) : 0), sit: r > 0 }); /* 앞줄은 앉아서 (단체 사진처럼) · 이름은 발밑에 */ });
-    if (pod) { const f = G.list; f.forEach((g, i) => { const m = FX.podium.children[i]; if (m) { const h = [0.8, 0.55, 0.35][i]; g.x = cx + [0, -1.5, 1.5][i]; g.z = G.z + 0.5; g.y = h; m.position.set(g.x, 0, g.z); m.scale.y = h; } else { const q = i - 3; g.x = cx + (q % 2 ? -1 : 1) * (2.95 + Math.floor(q / 2) * 0.95); g.z = G.z + 0.1 - Math.floor(q / 2) * 0.1; } }); }
-    FX.podium.visible = pod; FX.podium.children.forEach((m, i) => { m.visible = i < n; }); for (const c of cast.values()) if (!list.includes(c)) { c.av.group.visible = false; c.tag.visible = false; }
+    FX.podium.visible = pod; for (const m of FX.podium.children) m.visible = false;
+    if (pod) G.list.forEach((g, i) => {
+      // 높이와 색은 자리가 아니라 등수대로 (공동 1등은 모두 금). 바닥에 선 사람들은 좁게 서므로 이름표를 엇갈리게
+      const m = g.c.rank <= 3 && FX.podium.children[i], q = i - 3, k = Math.floor(q / 2); g.x = cx + (i < 3 ? [0, -1.5, 1.5][i] : (q % 2 ? -1 : 1) * (2.95 + k * 0.95)); g.z = G.z + (i < 3 ? 0.5 : 0.1 - k * 0.1); g.up = k > 0 ? 0.38 * (k % 2) : 0;
+      if (m) { g.y = [0.8, 0.55, 0.35][g.c.rank - 1]; m.visible = true; m.material = FX.medal[g.c.rank - 1]; m.position.set(g.x, 0, g.z); m.scale.y = g.y; }
+    });
+    for (const c of cast.values()) if (!list.includes(c)) { c.av.group.visible = false; c.tag.visible = false; }
   }
-  function pose(now, dt) { const t = (now - G.t0) / 1000, far = Math.abs(camera.position.z - G.z), show = 1 - ease((far - 11) / 4); for (const g of G.list) { const k = t * 2.6 - g.i * 0.13; stand(g.c, g.x, g.y, g.z, lerp(faceCam(g.x, g.z), 0, 0.35), g.sit && !G.pod ? 'sit' : k > 0.4 ? g.c.fun || 'cheer' : 'run', g.c.seek, dt, spring(k)); g.c.tag.userData.at(g.x, g.y + 2.02 + (g.sit && !G.pod ? 0 : 0.16) + (G.pod ? 0 : g.up), g.z, G.list.length > 5 ? 0.046 : 0.06, k > 0.5 ? spring(k - 0.5) * show : 0, G.gap * 1.8); } }
+  function pose(now, dt) { const t = (now - G.t0) / 1000, far = Math.abs(camera.position.z - G.z), show = 1 - ease((far - 11) / 4); for (const g of G.list) { const k = t * 2.6 - g.i * 0.13; stand(g.c, g.x, g.y, g.z, lerp(faceCam(g.x, g.z), 0, 0.35), g.sit && !G.pod ? 'sit' : k > 0.4 ? g.c.fun || 'cheer' : 'run', g.c.seek, dt, spring(k)); g.c.tag.userData.at(g.x, g.y + 2.02 + (g.sit && !G.pod ? 0 : 0.16) + g.up, g.z, G.list.length > (G.pod ? 3 : 5) ? 0.046 : 0.06, k > 0.5 ? spring(k - 0.5) * show : 0, G.gap * 1.8); } }
   // 로비에서 문을 지나 다리 위로 물러나며 건물이 다 보이게
   const BACK = [[24, 1.9, 8.7], [24, 1.95, 10.8], [24, 2.6, 16], [24, 5.2, 22], [24, 8.6, 28]], EYE = [[24, 1.4, 2.5], [24, 1.5, 2.5], [24, 2.2, 2.5], [24, 3.6, 2], [24, 4.4, 0]];
   function sweep(sec, now, dt) { const u = sec < 0.55 * G.fin ? 0.09 * sec / (0.55 * G.fin) : 0.09 + 0.91 * Math.pow(clamp((sec / G.fin - 0.55) / 0.5, 0, 1), 1.6), p = along(BACK, u, A); camera.position.set(G.side * p[0], p[1] + 0, p[2]); const l = along(EYE, u, B); setFov(lerp(58, 50, u)); aimAt(G.side * l[0], l[1], l[2]); if (u >= 1) camera.position.y += 0.35 * (sec - G.fin * 1.05); pose(now, dt); }
   function confetti(n, w) { FX.confetti(G.side * 24 - 2.2, 2.3, G.z + 0.6, n, w); FX.confetti(G.side * 24 + 2.2, 2.3, G.z + 0.6, n, w); }
-  function party(now, dt) { const t = (now - G.t0) / 1000, d = clamp(4.3 + 0.36 * G.list.length, 5.2, 7.6), a = Math.sin(t * 0.22) * 1.6 / d; camera.position.set(G.side * 24 + Math.sin(a) * d, 1.95 + Math.sin(t * 0.31) * 0.3, G.z + Math.cos(a) * d); setFov(58); aimAt(G.side * 24, 1.5, G.z); shades.begin(); pose(now, dt); if (t > (G.fx || 0)) { G.fx = t + 2.4; confetti(26, 1); } FX.tick(dt); shades.end(); }
+  function party(now, dt) { const t = (now - G.t0) / 1000, [d, y] = POD[clamp(G.list.length, 1, POD.length) - 1], a = Math.sin(t * 0.22) * 1.6 / d; camera.position.set(G.side * 24 + Math.sin(a) * d, 1.95 + Math.sin(t * 0.31) * 0.3, G.z + Math.cos(a) * d); setFov(58); aimAt(G.side * 24, y, G.z); shades.begin(); pose(now, dt); if (t > (G.fx || 0)) { G.fx = t + 2.4; confetti(26, 1); } FX.tick(dt); shades.end(); }
   function podium(rows) {
-    last = { k: 'podium', a: rows }; endRun(false); if (!ok) return;
+    last = { k: 'podium', a: rows }; endRun(false); if (relite() || !ok) return;
     try {
-      const L = (Array.isArray(rows) ? rows : []).filter((r) => r && r.id !== undefined).slice().sort((a, b) => (a.rank || 99) - (b.rank || 99) || (b.score || 0) - (a.score || 0)).slice(0, 12).map((r) => { const c = folk.get(String(r.id)) || {}; return { id: r.id, name: r.name || c.name, color: r.color || c.color }; });
-      if (mode) dissolve(FADE[0]); hideAll(); zone = 'all'; C.setZone('all'); I.cur = null; I.list = []; view = null; lens(); people(L); for (const c of cast.values()) { c.fun = 'cheer'; c.seek = false; } shades.mesh.visible = true; group([...cast.values()], true, 1); G.fx = 0; start('podium');
+      const L = (Array.isArray(rows) ? rows : []).filter((r) => r && r.id !== undefined).slice().sort((a, b) => (a.rank || 99) - (b.rank || 99) || (b.score || 0) - (a.score || 0)).slice(0, 12).map((r) => { const c = folk.get(String(r.id)) || {}; return { id: r.id, rank: r.rank || 99, name: r.name || c.name, color: r.color || c.color }; });
+      fresh(); if (mode) dissolve(FADE[0]); hideAll(); zone = 'all'; C.setZone('all'); I.cur = null; I.list = []; view = null; lens(); people(L); for (const r of L) Object.assign(cast.get(String(r.id)), { fun: 'cheer', seek: false, rank: r.rank }); shades.mesh.visible = true; group([...cast.values()], true, 1); G.fx = 0; start('podium');
     } catch (e) { die(e); }
   }
 
-  function stop() { last = null; endRun(false); mode = null; cancelAnimationFrame(raf); raf = 0; if (doomed) { clearTimeout(doomed); doomed = null; tries--; } }
+  function stop() { last = null; endRun(false); mode = null; cancelAnimationFrame(raf); raf = 0; if (doomed) { clearTimeout(doomed); doomed = null; tries--; } relite(); }
   const api = {
     prepare: (l, f) => { tries = 0; return prepare(l, f); }, idle, replay, podium, stop,
     resize() { try { size(); } catch (e) { die(e); } },
-    setLite(b) { if (!!b === lite) return; const want = last; lite = !!b; if (!ok) return; prepare(lite).then((y) => { if (y && last === want && want && want.k !== 'replay') (want.k === 'idle' ? idle : podium)(want.a); }); }, // 다시 지음 (잠깐 화면이 빔)
-    get ok() { return ok; },
+    setLite(b) { later = null; if (!!b === lite) return; if (run) later = !!b; else rebuild(!!b); },
+    get ok() { return ok && !!mode; }, // 지금 무언가 보여 주고 있는지 (다시 짓는 중이거나, 지었지만 아직 시킨 일이 없으면 아님)
     get debug() { return { renderer, scene, camera, C, S, W, cast, run, mode, I, G, quality, cv, ghost, sight, pickCam, die, paint, frame }; },
   };
   return api;

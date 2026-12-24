@@ -26,8 +26,8 @@ const EMPTY_MS = 60000;     // 사람이 모두 끊긴 채로 이만큼 지나�
 const NET_STEPS = [[4, 33], [Infinity, 50]]; // 폰 수별로 자리를 주고받는 간격(ms). 와이파이는 보내는 '횟수'가 많으면 막혀서, 폰이 많으면 덜 자주
 const NET_MS = Number(process.env.NET_MS) || 0; // (시험할 때만: NET_MS=33처럼 켜면 폰 수와 상관없이 이 간격)
 const LEVELS = ['easy', 'normal', 'hard'];
-const OPTS = { // 큰 화면에서 고를 수 있는 값. 이 밖의 것은 안 받음
-  rounds: R.ROUNDS, seek: [90, 120, 150, 180, 240], hide: [20, 30, 45], seekers: [0, 1, 2, 3], zone: ['auto', 'half', 'all'], morph: [true, false], lite: [true, false],
+const OPTS = { // 큰 화면에서 고를 수 있는 값. 이 밖의 것은 안 받음. 판 수 · 술래 수의 0 = 자동
+  rounds: [0, ...R.ROUNDS], seek: [90, 120, 150, 180, 240], hide: [20, 30, 45], seekers: [0, 1, 2, 3], zone: ['auto', 'half', 'all'], morph: [true, false], lite: [true, false],
 };
 const BOT_NAMES = ['번개', '도토리', '망고', '콩떡', '호떡', '감자', '치즈', '모찌', '쿠키', '두부', '라떼', '젤리', '만두', '누룽지'];
 const COLORS = ['#2f8bff', '#ff3d5a', '#37c95a', '#ffc21a', '#a45cff', '#ff8a1a', '#1fcfc4', '#ff6cc4'];
@@ -75,7 +75,7 @@ function isLocal(req) { // 이 컴퓨터에서 연 화면인지 (큰 화면은 �
 // 사람도 봇도 참가자 목록에 똑같이 들어가요 (봇은 연결만 없음). 참가자 id = 판 위의 참가자 id.
 const players = new Map(); // key(폰이 만든 비밀 값) → { key, id, name, color, ws, up, acct, bot, lostAt, kept }
 const world = S.createWorld(JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'map.json'), 'utf8')));
-const settings = { bots: 0, level: 'normal', rounds: 3, seek: R.P.SEEK, hide: R.P.HIDE, seekers: 0, zone: 'auto', morph: true, lite: false };
+const settings = { bots: 0, level: 'normal', rounds: 0, seek: R.P.SEEK, hide: R.P.HIDE, seekers: 0, zone: 'auto', morph: true, lite: false };
 const hosts = new Set();
 let nextId = 1;
 let lastResult = null;      // 직전 경기 결과 (결과 화면 · 대기실에서 보여 줌)
@@ -102,10 +102,10 @@ function syncBots() {
     S.add(world, id, { bot: settings.level });
   }
 }
-// 경기 중에 빠질 봇: 들어올 사람과 같은 편(숨는 시간이면 숨는 사람, 찾는 시간이면 술래)에서. 그 편이 하나뿐이면 다른 편에서 → 술래나 숨은 사람이 갑자기 아무도 없어지지 않게
+// 경기 중에 빠질 봇: 들어올 사람과 같은 편(숨는 시간이면 숨는 사람, 숨을 틈이 없거나 찾는 시간이면 술래)에서. 그 편이 하나뿐이면 다른 편에서 → 술래나 숨은 사람이 갑자기 아무도 없어지지 않게
 function spare(bots) {
   const role = (p) => { const f = S.get(world, p.id); return !f ? 'wait' : f.role === 'turn' ? 'seek' : f.role; }, n = { hide: 0, seek: 0, wait: 9 }; for (const f of world.list) n[f.role === 'turn' ? 'seek' : f.role]++;
-  const side = world.mode === 'hide' ? 'hide' : 'seek', rank = (p) => { const r = role(p); return (n[r] > 1 ? 0 : 2) + (r === side || r === 'wait' ? 0 : 1); };
+  const side = S.joinRole(world) === 'hide' ? 'hide' : 'seek', rank = (p) => { const r = role(p); return (n[r] > 1 ? 0 : 2) + (r === side || r === 'wait' ? 0 : 1); };
   let k = 0; for (let i = 1; i < bots.length; i++) if (rank(bots[i]) < rank(bots[k])) k = i;
   return bots.splice(k, 1)[0];
 }
@@ -120,7 +120,7 @@ function dropPlayer(p) {
 let lastReal = performance.now(), acc = 0, oops = 0;
 function tick() {
   const now = performance.now(), ms = now - lastReal; lastReal = now;
-  acc += Math.min(250, ms) / 1000; if (ms > 250) world.now += ms - 250; // (컴퓨터가 잠깐 멈췄다 돌아오면 판은 그만큼 건너뛰고, 폰들이 맞춰 둔 시계는 어긋나지 않게)
+  acc += Math.min(250, ms) / 1000; if (ms > 250) S.skip(world, ms - 250); // (컴퓨터가 잠깐 멈췄다 돌아오면 판은 멈춘 데서 이어 가고, 폰들이 맞춰 둔 시계는 어긋나지 않게)
   try {
     while (acc >= STEP) { acc -= STEP; S.step(world); }
     if (world.ev.length) { const l = world.ev; world.ev = []; events(l); }
@@ -138,7 +138,7 @@ setInterval(() => {
   const t = Date.now(), off = [...players.values()].filter((p) => !p.bot && !p.up);
   for (const p of off) {
     if (world.mode === 'lobby') { if (t - p.lostAt > GONE_MS) { console.log(`  - ${p.name} (연결 끊김)`); dropPlayer(p); } }
-    else if (world.mode === 'reveal' && t - p.lostAt > AWAY_MS && S.get(world, p.id)) bench(p);
+    else if (world.mode === 'reveal' && world.round < world.rounds && t - p.lostAt > AWAY_MS && S.get(world, p.id)) bench(p); // (마지막 판 뒤에는 그대로 둠: 결과에 나와야 함)
   }
   if (world.mode === 'lobby' || !off.length || off.length < humans()) emptyAt = 0; // 모두 끊긴 채로 오래면 대기실로
   else if (!emptyAt) emptyAt = t; else if (t - emptyAt > EMPTY_MS) { emptyAt = 0; backToLobby(); }
@@ -146,14 +146,14 @@ setInterval(() => {
 // 판에서만 뺌 (목록에는 '연결 끊김'으로 남음). 점수는 적어 두었다가 돌아오면 돌려줌
 const KEEP = ['score', 'finds', 'lives', 'firsts', 'lastFirst'];
 function bench(p) { const f = S.get(world, p.id); p.kept = {}; for (const k of KEEP) p.kept[k] = f[k]; S.remove(world, p.id); pushAll(); }
-function enter(p) { // 판에 넣기 (경기 중이면 sim이 알아서: 숨는 시간엔 숨는 사람, 찾는 시간엔 술래, 아니면 다음 판부터)
+function enter(p) { // 판에 넣기 (경기 중이면 맡을 역할은 sim의 joinRole이 정함)
   S.add(world, p.id, {}); const f = S.get(world, p.id);
   if (f && p.kept && world.mode !== 'lobby') Object.assign(f, p.kept); p.kept = null; return f;
 }
 
 function prune() { for (const p of [...players.values()]) if (!p.bot && !p.up && Date.now() - p.lostAt > GONE_MS) { remove(p); console.log(`  - ${p.name} (연결 끊김)`); } }
 function rules() { Object.assign(world.set, { rounds: settings.rounds, hide: Number(process.env.HIDE_SEC) || settings.hide, seek: Number(process.env.SEEK_SEC) || settings.seek, seekers: settings.seekers, zone: settings.zone, morph: settings.morph }); } // (HIDE_SEC · SEEK_SEC · REVEAL_SEC: 시험할 때만 짧게)
-if (Number(process.env.REVEAL_SEC)) R.P.REVEAL = Number(process.env.REVEAL_SEC);
+if (Number(process.env.REVEAL_SEC)) R.P.REVEAL = R.P.REVEAL_TOP = Number(process.env.REVEAL_SEC);
 function toLobby() { prune(); rules(); founds = []; replay = null; S.toLobby(world); for (const p of players.values()) { p.kept = null; if (!S.get(world, p.id)) S.add(world, p.id, p.bot ? { bot: settings.level } : {}); } syncBots(); }
 function backToLobby() { toLobby(); gone.clear(); pushAll(); } // (연습 물건 · 단계 · 자리는 sim이 'round' · 'mode' · 'spawn'으로 알려 줌)
 function startMatch() {
@@ -161,13 +161,16 @@ function startMatch() {
   if (world.mode === 'over') toLobby(); // 결과 화면에서 '다시 하기'
   if (players.size < 2) return backToLobby();
   lastResult = null; gone.clear(); founds = []; replay = null; rules();
+  for (const p of players.values()) if (!p.up) S.remove(world, p.id); // 지금 끊겨 있는 폰은 빼고 시작 (술래로 뽑히면 아무도 안 찾으러 옴). 돌아오면 attach가 넣어 줌
   if (!S.startMatch(world)) return backToLobby();
-  console.log(`  경기 시작: ${world.list.length}명, ${settings.rounds}판`);
+  console.log(`  경기 시작: ${world.list.length}명, ${world.rounds}판`);
   pushAll();
 }
 const who = (id) => { const p = byId(id), g = gone.get(id); return { id, name: p ? p.name : g ? g[1] : '?', color: p ? p.color : g ? g[0] : '#888888', bot: !!(p && p.bot) }; };
+// 끊겨서 판에서 빠져 있는 사람도 그때까지 모은 점수로 순위에 넣음
+const finalRows = (rows) => S.rank(rows.concat([...players.values()].filter((p) => p.kept && !S.get(world, p.id)).map((p) => ({ id: p.id, score: p.kept.score, gain: 0, finds: p.kept.finds, live: p.kept.lives }))));
 function finishMatch(rows) {
-  const list = (rows || S.table(world)).map((r) => Object.assign(who(r.id), { score: r.score, gain: r.gain, finds: r.finds, live: r.live, rank: r.rank }));
+  const list = rows.map((r) => Object.assign(who(r.id), { score: r.score, gain: r.gain, finds: r.finds, live: r.live, rank: r.rank }));
   const top = list.filter((r) => r.rank === 1);
   lastResult = { winner: top.map((r) => r.name).join(' · '), color: top[0] ? top[0].color : '#ffffff', rows: list };
   console.log(`  경기 끝: ${lastResult.winner} 우승 (${top[0] ? top[0].score : 0}점)`);
@@ -193,7 +196,8 @@ function frames(now) { // 폰에만. 큰 화면에는 자리를 안 보냄
     else fast(p.ws, every || (every = pack(on)));
   }
 }
-function roundMsg() { return JSON.stringify({ t: 'round', n: world.mode === 'lobby' ? 0 : world.round, of: world.mode === 'lobby' ? settings.rounds : world.rounds, zone: world.zone, props: (world.props || []).map((p) => [p.type, r2(p.x), r2(p.y), r2(p.z), r2(p.rot)]), seekers: world.mode === 'lobby' ? [] : world.list.filter((f) => f.first).map((f) => f.id), hide: world.set.hide, seek: world.len, morph: world.set.morph }); }
+const rounds = () => (world.mode === 'lobby' ? settings.rounds || R.roundsFor(Math.max(2, [...players.values()].filter((p) => p.up).length), settings.seekers) : world.rounds); // 이번 경기의 판 수 (대기실에서는 지금 시작하면 몇 판인지)
+function roundMsg() { return JSON.stringify({ t: 'round', n: world.mode === 'lobby' ? 0 : world.round, of: rounds(), zone: world.zone, props: (world.props || []).map((p) => [p.type, r2(p.x), r2(p.y), r2(p.z), r2(p.rot)]), seekers: world.mode === 'lobby' ? [] : world.list.filter((f) => f.first).map((f) => f.id), hide: world.set.hide, seek: world.len, morph: world.set.morph }); }
 function modeMsg() { return JSON.stringify({ t: 'mode', mode: world.mode, T0: ms(world.t0), dur: world.dur || 0 }); }
 // 내 자리 · 역할 (태어남 · 역할이 바뀜 · 자리를 바로잡음). …T는 그것이 끝나는 서버 시각(ms), 지났으면 0
 function sendMe(p) {
@@ -201,15 +205,15 @@ function sendMe(p) {
   send(p.ws, { t: 'me', s: f.s, role: f.role, x: r2(f.x), y: r2(f.y), z: r2(f.z), yaw: r2(f.yaw), as: f.as, rot: r2(f.rot), stunT: till(f.stun), morphT: till(f.morphCd), whistleT: till(f.whisCd) });
 }
 function common() {
-  return { t: 'state', mode: world.mode, T0: ms(world.t0), dur: world.dur || 0, now: ms(clock()), round: world.mode === 'lobby' ? 0 : world.round, rounds: world.mode === 'lobby' ? settings.rounds : world.rounds, zone: world.zone, lite: settings.lite,
+  return { t: 'state', mode: world.mode, T0: ms(world.t0), dur: world.dur || 0, now: ms(clock()), round: world.mode === 'lobby' ? 0 : world.round, rounds: rounds(), zone: world.zone, lite: settings.lite,
     set: { rounds: settings.rounds, seek: settings.seek, hide: settings.hide, seekers: settings.seekers, zone: settings.zone, morph: settings.morph },
     last: lastResult, gone: [...gone].map(([id, [c, n]]) => [id, c, n]), players: [...players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: !!p.bot, up: !!p.up })) };
 }
 // 큰 화면: 누가 술래인지 · 몇 명 숨었는지 · 누가 찾혔는지까지만. 숨어 있는 사람의 자리 · 물건 · 구역은 여기 없음
 function hostState() {
-  const s = common(), n = { hide: 0, seek: 0 };
-  for (const p of s.players) { const f = S.get(world, p.id); p.role = f ? f.role : 'out'; p.first = !!(f && f.first); p.score = f ? f.score || 0 : 0; p.finds = f ? f.finds || 0 : 0; if (f && f.role === 'hide') n.hide += f.off ? 0 : 1; else if (f && f.role !== 'wait') n.seek++; }
-  return Object.assign(s, { bots: settings.bots, level: settings.level, max: MAX_PLAYERS, url: joinUrl(), opts: OPTS, hidden: n.hide, seekers: n.seek, found: founds.length, founds });
+  const s = common(); let seekers = 0;
+  for (const p of s.players) { const f = S.get(world, p.id); p.role = f ? f.role : 'out'; p.first = !!(f && f.first); p.score = f ? f.score || 0 : 0; p.finds = f ? f.finds || 0 : 0; if (f && (f.role === 'seek' || f.role === 'turn')) seekers++; }
+  return Object.assign(s, { bots: settings.bots, level: settings.level, max: MAX_PLAYERS, url: joinUrl(), opts: OPTS, hidden: S.left(world), seekers, found: founds.length, founds });
 }
 let pushTimer = null;
 function pushAll() { // 참가자 · 단계가 바뀌었을 때 (모아서)
@@ -227,7 +231,8 @@ function events(list) {
     if (e.k === 'spawn') { const p = byId(e.id); if (p) sendMe(p); continue; }
     if (e.k === 'warn') { const p = byId(e.id); if (p) send(p.ws, { t: 'ev', k: 'warn' }); continue; }
     if (e.x !== undefined) { e.x = r2(e.x); e.y = r2(e.y); e.z = r2(e.z); }
-    const s = JSON.stringify(Object.assign({ t: 'ev' }, e, e.k === 'noise' ? { id: undefined } : null)), full = e.k === 'noise' ? JSON.stringify(Object.assign({ t: 'ev' }, e)) : s, h = e.id === undefined ? null : S.get(world, e.id);
+    if (e.k === 'over') e.rows = finalRows(e.rows);
+    const s = JSON.stringify(Object.assign({ t: 'ev' }, e, e.k === 'noise' ? { id: undefined, pt: undefined } : null)), full = e.k === 'noise' ? JSON.stringify(Object.assign({ t: 'ev' }, e)) : s, h = e.id === undefined ? null : S.get(world, e.id);
     const secret = world.mode === 'hide' && h && h.role === 'hide' && e.k !== 'role'; // 숨는 시간에 숨는 사람이 한 일(변신 · 돌리기 …)은 숨는 사람끼리만 앎
     for (const p of phones) { if (secret) { const f = S.get(world, p.id); if (!f || f.role !== 'hide') continue; } send(p.ws, p.id === e.id ? full : s); }
     if (e.k === 'found') { founds.push({ id: e.id, by: e.by, as: e.as, place: e.place }); toHosts({ t: 'ev', k: 'found', id: e.id, by: e.by, as: e.as, place: e.place, left: e.left }); pushAll(); }
@@ -302,6 +307,7 @@ function attach(ws, p) {
   p.ws = ws; p.up = true; ws.player = p;
   if (ws.acct) p.acct = ws.acct;
   if (!S.get(world, p.id)) enter(p); // 오래 끊겨서 이번 판에서 빠졌던 사람
+  S.hello(world, S.get(world, p.id));
   send(ws, { t: 'you', id: p.id, name: p.name, color: p.color });
   send(ws, common()); send(ws, roundMsg()); send(ws, modeMsg()); sendMe(p); // (물건 · 구역을 먼저 알아야 내 자리를 그릴 수 있음)
   pushAll();

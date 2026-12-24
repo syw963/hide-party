@@ -10,11 +10,11 @@ const use = (a) => { A = a; };
 // react: 판단 간격(초) · turn: 고개를 돌리는 빠르기(rad/초) · run: 뛰는 속도(배) · see: 사람을 알아보는 빠르기(배) · miss: 달아나는 사람을 놓치는 비율 · press: 누르기까지 망설이는 시간
 // poke: 진짜 물건을 괜히 찔러 볼 확률 · spot: 변신한 사람을 수상하게 볼 확률 (물건 하나를 지나칠 때마다 한 번) · hear: 소리가 난 곳으로 가 볼 확률 · recall: 아까와 다른 자리에 있는 물건을 알아챌 확률 · mem: 놓친 사람을 기억하는 시간 · pace: 순찰할 때의 빠르기(배, 둘러보는 시간도)
 // disg: 변신해서 숨을 확률 · far · camo · low · rand: 숨을 자리를 고를 때 먼 곳 · 같은 물건이 많은 곳 · 구석진 곳 · 아무 데나 를 얼마나 치는지
-// scare: 이 안에서 술래와 눈이 마주치면 달아남 · panic: 변신한 채로 들킬까 봐 뛰쳐나갈 확률 · reloc: 재채기한 뒤 자리를 옮길 확률 · whistle: 1초에 휘파람을 불 확률 · trick: 달아나다 물건으로 변할 확률
+// scare: 이 안에서 술래와 눈이 마주치면 달아남 · panic: 변신한 채로 들킬까 봐 뛰쳐나갈 확률 · reloc: 재채기한 뒤 자리를 옮길 확률 · whistle: 술래가 가까울 때(점수가 있을 때) 1초에 휘파람을 불 확률 · trick: 달아나다 물건으로 변할 확률
 const LEVELS = {
-  easy: { react: 0.42, turn: 3.6, run: 0.88, see: 0.55, miss: 0.4, press: 0.55, poke: 0.045, spot: 0.08, hear: 0.45, recall: 0.2, mem: 3, pace: 0.7, disg: 0.7, far: 0.3, camo: 0.1, low: 0.2, rand: 1.4, scare: 6, panic: 0.3, reloc: 0.5, whistle: 0.012, trick: 0.15 },
-  normal: { react: 0.28, turn: 5, run: 0.95, see: 0.85, miss: 0.22, press: 0.36, poke: 0.03, spot: 0.14, hear: 0.7, recall: 0.5, mem: 5, pace: 0.8, disg: 0.82, far: 0.6, camo: 0.4, low: 0.4, rand: 0.8, scare: 9, panic: 0.08, reloc: 0.3, whistle: 0.012, trick: 0.45 },
-  hard: { react: 0.17, turn: 7, run: 1, see: 1.3, miss: 0.1, press: 0.22, poke: 0.018, spot: 0.17, hear: 0.8, recall: 0.9, mem: 7, pace: 0.95, disg: 0.92, far: 1, camo: 0.8, low: 0.6, rand: 0.45, scare: 12, panic: 0.02, reloc: 0.22, whistle: 0.018, trick: 0.8 },
+  easy: { react: 0.42, turn: 3.6, run: 0.88, see: 0.55, miss: 0.4, press: 0.55, poke: 0.045, spot: 0.09, hear: 0.5, recall: 0.2, mem: 3, pace: 0.7, disg: 0.7, far: 0.3, camo: 0.1, low: 0.2, rand: 1.4, scare: 6, panic: 0.3, reloc: 0.5, whistle: 0.03, trick: 0.15 },
+  normal: { react: 0.28, turn: 5, run: 0.95, see: 0.85, miss: 0.22, press: 0.36, poke: 0.03, spot: 0.18, hear: 0.82, recall: 0.5, mem: 5, pace: 0.8, disg: 0.82, far: 0.6, camo: 0.4, low: 0.4, rand: 0.8, scare: 9, panic: 0.08, reloc: 0.3, whistle: 0.03, trick: 0.45 },
+  hard: { react: 0.17, turn: 7, run: 1, see: 1.3, miss: 0.1, press: 0.22, poke: 0.018, spot: 0.18, hear: 0.88, recall: 0.9, mem: 7, pace: 0.95, disg: 0.92, far: 1, camo: 0.8, low: 0.6, rand: 0.45, scare: 12, panic: 0.02, reloc: 0.22, whistle: 0.05, trick: 0.8 },
 };
 const levelOf = (v) => (LEVELS[v] ? v : 'normal');
 function newBot(level) { return { level: levelOf(level), L: LEVELS[levelOf(level)], how: '', stat: { stuck: 0, jump: 0, walk: 0, how: {} } }; }
@@ -342,7 +342,7 @@ function hider(w, f, dt) {
   if (f.as < 0 && !b.face && !moving(f) && w.rnd() < dt * 0.4) b.yaw = scanFrom(w, f, 1)[0] || f.yaw;
   if (f.as < 0 && near < 7.5 && w.now - b.noisy < 12000 && !thr && w.rnd() < dt * 1.5) return startFlee(w, f, { x: who.x + w.rnd() * 6 - 3, y: who.y, z: who.z + w.rnd() * 6 - 3 }); // 소리를 냈는데 심장이 뜀 → 이쪽으로 오는 것. 들키기 전에 (대충 짐작한 쪽의 반대로) 빠져나감
   if (b.moveAt && w.now > b.moveAt) { b.moveAt = 0; if (near > (f.as < 0 ? 6 : P.NEAR + 2) && !thr) return relocate(w, f); }
-  if (near > 15 && f.whisCd <= 0 && w.rnd() < L.whistle * dt) A.whistle(w, f);
+  if (near < P.NEAR && near > 4 && !thr && f.whisCd <= 0 && w.rnd() < L.whistle * dt) A.whistle(w, f);
 }
 // 자리 옮기기: 변신한 채로 가까운 빈자리로 슬금슬금, 맨몸이면 새로 숨을 곳을 찾음
 function relocate(w, f) {

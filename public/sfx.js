@@ -16,7 +16,9 @@ const TUNES = [
 const NOSES = [{ f: 330, m: 1.16, ah: 1, k: 1 }, { f: 235, m: 1, ah: 2, k: 1 }, { f: 430, m: 1.3, ah: 2, k: 0.85 }, { f: 185, m: 0.9, ah: 1, k: 1.1 }];
 
 export function makeSfx(opt = {}) {
-  let ac = null, master = null, white = null, muted = false; const lastAt = {};
+  let ac = null, master = null, white = null, muted = false, kick = false; const lastAt = {};
+  // 아이폰 · 아이패드: 다른 앱이나 전화에 다녀오면 켜져 있다고 하면서 소리만 안 나는 일이 있음 → 돌아온 뒤 처음 누를 때 껐다 켬 (카트와 같은 방식)
+  if (!opt.ctx && (/iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1))) document.addEventListener('visibilitychange', () => { if (!document.hidden) kick = true; });
   function init() {
     if (ac) return ac;
     const AC = window.AudioContext || window.webkitAudioContext; if (!opt.ctx && !AC) return null;
@@ -128,8 +130,10 @@ export function makeSfx(opt = {}) {
   const api = {
     unlock() {
       try {
-        if (!init() || opt.ctx || ac.state === 'running') return;
-        const p = ac.resume(); if (p && p.catch) p.catch(() => {});
+        if (!init() || opt.ctx || (ac.state === 'running' && !kick)) return;
+        const on = () => { const p = ac.resume(); if (p && p.catch) p.catch(() => {}); };
+        if (ac.state === 'running') { kick = false; ac.suspend().then(on, on); return; }
+        kick = false; on();
         const s = ac.createBufferSource(); s.buffer = ac.createBuffer(1, 1, ac.sampleRate); s.connect(ac.destination); s.start(0); // 옛 아이폰: 누른 순간에 뭐라도 내야 켜짐
       } catch { /* 소리가 안 되는 기기 */ }
     },

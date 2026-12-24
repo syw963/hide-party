@@ -5,13 +5,19 @@
 // 시간 값: w.now · w.t0 · f.at · f.noiseAt 는 서버 시계(ms). f.stun · f.cd · f.turn · f.morphCd · f.whisCd 는 '남은 초'(0보다 크면 아직). f.foundT 는 찾기가 시작된 뒤 버틴 초.
 // 빈자리 규칙 (누가 나가거나 폰이 끊겼을 때)
 //  - 숨은 사람이 나가면 그 판에서 빠짐. 10초 넘게 소식이 없으면(off) 자리는 그대로 두되(찾을 수도 있고, 돌아오면 이어서 숨음) '남은 사람'으로 안 침 → 그 사람 때문에 판이 안 끝나는 일이 없음
+//  - 끊긴 사람만 숨어 있으면 25초까지는 기다려 보고(전화 한 통 · 화면 잠금), 그래도 안 오면 '연결이 끊겨서 끝남'(gone). 정말로 다 찾은 것(all)과 다르고 '모두 찾음' 점수도 없음
 //  - 술래가 한 명도 안 남으면 숨은 사람 하나가 대신 술래가 됨: 봇이 있으면 봇, 없으면 처음 술래를 가장 덜 해 본 사람. 그때까지 버틴 점수는 그대로 받고, 3초 뒤에 움직임
-//  - 대신할 사람이 없으면(숨은 사람이 한 명뿐) 그 판은 거기서 끝나고 남은 사람은 끝까지 버틴 것으로 침
+//  - 대신할 사람이 없으면(숨은 사람이 한 명뿐) 그 판은 거기서 끝나고(술래 폰이 끊긴 것이면 25초까지 기다려 봄) 남은 사람은 끝까지 버틴 것으로 침
+//  - 모두가 한꺼번에 조용하면 와이파이 탓이라 누구를 술래로 바꾸지 않고 기다림
 'use strict';
 const R = require('./public/rules.js'), N = require('./nav.js'), Lay = require('./layout.js'), B = require('./bots.js');
 const { P, TYPES, clamp, wrap } = R;
 const H = 1 / 60, HIST = 64, BACK_MS = 800; // 계산 간격 · 되감기용 기록(1초 남짓) · 판정할 때 되감는 한계
 const OFF_MS = 10000;   // 이만큼 소식이 없는 폰은 없는 사람으로 침
+const LONE_MS = 25000;  // 그 폰이 없으면 판이 끝나 버릴 때는 이만큼까지 기다려 봄
+const LOAD_MS = 5000;   // 막 접속한 폰은 학교를 짓느라 자리를 못 보내므로 이만큼 더 봐 줌
+const QUIET_MS = 3000;  // 이만큼 조용한 폰은 지금 못 하고 있는 것으로 보고 술래로 안 뽑음
+const LATE = 8;         // 숨는 시간이 이만큼(초)도 안 남았을 때 들어오면 숨을 틈이 없으므로 술래로 (숨는 시간이 아주 짧은 판에서는 그 0.4배)
 const GRACE = 350;      // 멈춤(땡 · 잡힘)이 폰에 전해지기까지 걸어간 만큼은 봐 줌 (ms)
 const REC = 15;         // 다시 보기 기록: 15칸마다 = 1초에 4번
 const TAU = Math.PI * 2, r2 = (v) => Math.round(v * 100) / 100;
@@ -37,7 +43,9 @@ function ground(w, zone, props) {
   B.round(w);
 }
 const playing = (w) => w.mode === 'hide' || w.mode === 'seek';
-const human = (f) => !f.bot;
+const human = (f) => !f.bot, quiet = (w, f, ms) => !f.bot && w.now - f.heard > ms;
+// 지금 들어오는 사람이 맡을 역할
+const joinRole = (w) => (w.mode === 'lobby' ? 'hide' : w.mode === 'hide' ? (w.dur - since(w) < Math.min(LATE, w.dur * 0.4) ? 'seek' : 'hide') : w.mode === 'seek' ? 'seek' : 'wait');
 function add(w, id, opt) {
   const f = {
     id, bot: opt && opt.bot ? B.newBot(opt.bot) : null,
@@ -46,6 +54,7 @@ function add(w, id, opt) {
     x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, air: false, yaw: 0, pitch: 0, sit: false,
     as: -1, rot: 0,    // 변신한 물건 종류 · 물건 방향
     stun: 0, cd: 0, turn: 0, morphCd: 0, whisCd: 0, noiseAt: 0, warned: false,
+    miss: 0, missT: -1e9, // 땡을 잇달아 맞은 수 · 마지막으로 맞은 때
     score: 0, gain: 0, finds: 0, lives: 0, // 점수 · 이번 판 점수 · 찾은 수 · 끝까지 안 들킨 판 수 (한 경기 동안)
     alive: false, foundT: null, by: null, spot: null, hid: false,
     firsts: w.list.length ? Math.min(...w.list.map((o) => o.firsts)) : 0, lastFirst: -1, // 처음 술래를 한 횟수 (경기가 바뀌어도 이어짐) · 마지막으로 한 판. 늦게 온 사람이 연달아 걸리지 않게 남들만큼 한 것으로 침
@@ -53,7 +62,7 @@ function add(w, id, opt) {
     lock: 0, tagT: 0, bad: 0, hist: [],
   };
   w.list.push(f);
-  if (w.mode === 'hide') { f.role = 'hide'; hideIn(f); } else if (w.mode === 'seek') f.role = 'seek'; else if (w.mode !== 'lobby') f.role = 'wait';
+  f.role = joinRole(w); if (w.mode === 'hide' && f.role === 'hide') hideIn(f);
   seat(w, f, f.role === 'seek');
   if (playing(w)) w.ev.push({ k: 'role', id: f.id, role: f.role });
   return f;
@@ -102,7 +111,7 @@ function toLobby(w) {
 }
 function startMatch(w) {
   if (w.list.length < 2 || (w.mode !== 'lobby' && w.mode !== 'over')) return false;
-  w.round = 0; w.rounds = w.set.rounds; w.half = w.next = w.rows = null;
+  w.round = 0; w.rounds = w.set.rounds || R.roundsFor(w.list.length, w.set.seekers); w.half = w.next = w.rows = null;
   for (const f of w.list) f.score = f.gain = f.finds = f.lives = 0;
   startRound(w); return true;
 }
@@ -117,18 +126,18 @@ function startRound(w) {
   const n = w.list.length, q = w.next && w.next.kind === zoneKind(w) ? w.next : draw(w); w.next = null;
   w.len = Math.round(w.set.seek * (w.set.morph ? 1 : P.BODY_K)); // 이번 판의 찾는 시간
   w.round++; w.order++; w.mode = 'hide'; w.spots = w.why = null; ground(w, q.zone, q.props);
-  const k = clamp(w.set.seekers || R.seekersFor(n), 1, n - 1);
-  const L = w.list.map((f) => ({ f, r: w.rnd() + (f.lastFirst === w.order - 1 ? 1 : 0) })).sort((a, b) => a.f.firsts - b.f.firsts || a.r - b.r); // 덜 해 본 사람부터 (같으면 지난 판에 안 한 사람)
+  const L = w.list.map((f) => ({ f, q: quiet(w, f, QUIET_MS) ? 1 : 0, r: w.rnd() + (f.lastFirst === w.order - 1 ? 1 : 0) })).sort((a, b) => a.q - b.q || a.f.firsts - b.f.firsts || a.r - b.r); // 덜 해 본 사람부터 (같으면 지난 판에 안 한 사람). 폰이 조용한 사람은 맨 뒤 → 아무도 안 찾는 판이 없게
+  const k = clamp(w.set.seekers || R.seekersFor(n), 1, Math.max(1, L.filter((o) => !o.q).length - 1));
   L.forEach(({ f }, i) => { f.first = i < k; f.role = f.first ? 'seek' : 'hide'; if (f.first) { f.firsts++; f.lastFirst = w.order; } });
   w.ev.push({ k: 'round' }); setMode(w, 'hide', w.set.hide);
   w.rec = { t0: w.now, tracks: {}, ev: [] };
   const T = [];
-  for (const { f } of L) { f.gain = 0; f.off = false; f.heard = w.now; f.alive = f.hid = false; f.foundT = f.by = f.spot = null; if (!f.first) hideIn(f); seat(w, f, f.first, T); T.push(f); }
+  for (const { f } of L) { f.gain = f.miss = 0; f.missT = -1e9; f.off = false; f.heard = Math.max(f.heard, w.now); f.alive = f.hid = false; f.foundT = f.by = f.spot = null; if (!f.first) hideIn(f); seat(w, f, f.first, T); T.push(f); }
   record(w, true);
 }
 function startSeek(w) {
   setMode(w, 'seek', w.len);
-  for (const f of w.list) { f.heard = w.now; if (f.role === 'hide') { f.warned = false; f.noiseAt = w.now + P.NOISE * 1000 * (0.55 + w.rnd() * 0.6); } } // 첫 재채기는 저마다 다른 때에
+  for (const f of w.list) { f.heard = Math.max(f.heard, w.now); if (f.role === 'hide') { f.warned = false; f.noiseAt = w.now + P.NOISE * 1000 * (0.55 + w.rnd() * 0.6); } } // 첫 재채기는 저마다 다른 때에
   if (w.dur <= P.LAST) last(w);
   check(w);
 }
@@ -138,39 +147,46 @@ function last(w) { // 막판: 재채기가 잦아짐. 이미 정해진 것도 �
   w.ev.push({ k: 'last' });
   for (const f of w.list) if (f.role === 'hide' && !f.warned) f.noiseAt = Math.min(f.noiseAt, w.now + (P.NOISE_WARN + 0.5 + w.rnd() * (P.NOISE_LAST - 1)) * 1000);
 }
-const hiders = (w) => w.list.filter((f) => f.role === 'hide' && !f.off), seekers = (w) => w.list.filter((f) => (f.role === 'seek' || f.role === 'turn') && !f.off);
-// 누가 잡히거나 나가거나 끊겼을 때: 판이 계속될 수 있는지
+const hiders = (w) => w.list.filter((f) => f.role === 'hide' && !f.off);
+const left = (w) => hiders(w).length || w.list.filter((f) => f.role === 'hide').length; // 화면에 보여 줄 남은 사람 수 (끊긴 사람만 남아서 기다리는 동안은 그 사람들)
+// 누가 잡히거나 나가거나 끊겼을 때, 그리고 찾는 동안 0.5초마다: 판이 계속될 수 있는지
 function check(w) {
-  if (!playing(w)) return; const h = hiders(w);
-  if (!h.length) return endRound(w, 'all');
-  if (seekers(w).length) return;
+  if (!playing(w)) return; const h = hiders(w), its = w.list.filter((f) => f.role === 'seek' || f.role === 'turn'), back = (L) => L.some((f) => f.off && !quiet(w, f, LONE_MS)); // back: 곧 돌아올지도 모르는 끊긴 폰이 있는지
+  if (!h.length) { // 끊긴 사람만 남았으면 조금 기다려 봄. 정말로 다 찾았을 때만 'all'
+    if (its.length && back(w.list.filter((f) => f.role === 'hide'))) return;
+    const H = w.list.filter((f) => f.hid); return endRound(w, H.length && H.every((f) => !f.alive) ? 'all' : 'gone');
+  }
+  if (its.some((f) => !f.off)) return;
+  const here = h.filter((f) => !quiet(w, f, QUIET_MS)); if (back(its) && (h.length < 2 || !here.length)) return; // (대신할 사람이 없거나, 모두 한꺼번에 조용함)
   if (h.length < 2) return endRound(w, 'time');
-  const bots = h.filter((f) => f.bot), L = bots.length ? bots : h, least = Math.min(...L.map((f) => f.firsts)), C = L.filter((f) => f.firsts === least), f = C[Math.floor(w.rnd() * C.length)];
+  const bots = h.filter((f) => f.bot), L = bots.length ? bots : here.length ? here : h, least = Math.min(...L.map((f) => f.firsts)), C = L.filter((f) => f.firsts === least), f = C[Math.floor(w.rnd() * C.length)];
   f.firsts++; f.lastFirst = w.order; f.first = true; f.hid = f.alive = false; if (w.mode === 'seek') survive(w, f, since(w));
   if (w.mode === 'hide') { f.role = 'seek'; seat(w, f, true); } else caught(w, f); w.ev.push({ k: 'role', id: f.id, role: f.role });
 }
 const earn = (f, n) => { f.gain += n; f.score += n; };
 // 버틴 만큼 점수
 const survive = (w, f, sec) => { f.foundT = Math.round(clamp(sec, 0, w.len) * 10) / 10; earn(f, Math.round(150 * clamp(sec / w.len, 0, 1) * P.PT_SEC)); };
-const spotOf = (w, f, as) => ({ id: f.id, as, place: R.placeOf(w.W, f.x, f.y, f.z), x: r2(f.x), y: r2(f.y), z: r2(f.z) });
+const placeOf = (W, x, y, z) => { const p = R.placeOf(W, x, y, z); return p === W.map.outName ? R.areaOf(W, x, y, z) : p; }; // 방 이름, 밖이면 '다산관 앞마당'처럼
+const spotOf = (w, f, as) => ({ id: f.id, as, place: placeOf(w.W, f.x, f.y, f.z), x: r2(f.x), y: r2(f.y), z: r2(f.z) });
 function endRound(w, why) {
   const sec = w.mode === 'seek' ? (why === 'time' ? w.len : since(w)) : 0;
   for (const f of w.list) if (f.role === 'hide' && f.hid) {
     f.spot = spotOf(w, f, f.as); if (!f.off) { f.lives++; if (sec) earn(f, P.PT_LIVE); } if (sec) survive(w, f, f.off ? f.offT : sec); else f.foundT = 0;
   }
-  if (why === 'all' && w.list.some((f) => f.hid && !f.alive)) for (const f of w.list) if (f.first) earn(f, P.PT_ALL);
-  // t = 찾기가 시작된 뒤 버틴 초
-  w.spots = w.list.filter((f) => f.hid && f.spot).map((f) => Object.assign({}, f.spot, { alive: f.alive && !f.off, t: f.foundT, by: f.by })).sort((a, b) => a.t - b.t);
+  if (why === 'all') for (const f of w.list) if (f.first) earn(f, P.PT_ALL);
+  // t = 찾기가 시작된 뒤 버틴 초 · off = 들킨 것이 아니라 폰이 끊겨서 빠진 사람
+  w.spots = w.list.filter((f) => f.hid && f.spot).map((f) => Object.assign({}, f.spot, { alive: f.alive && !f.off, off: f.alive && f.off, t: f.foundT, by: f.by })).sort((a, b) => a.t - b.t);
   w.why = why; w.rows = table(w); if (w.rec) { record(w, true); w.rec.len = r2((w.now - w.rec.t0) / 1000); }
-  w.ev.push({ k: 'end', why, spots: w.spots, rows: w.rows }); setMode(w, 'reveal', P.REVEAL);
+  w.ev.push({ k: 'end', why, spots: w.spots, rows: w.rows }); setMode(w, 'reveal', R.revealFor(w.spots.length));
 }
 function afterReveal(w) {
   if (w.round < w.rounds && w.list.length >= 2) return startRound(w);
   w.rows = table(w); setMode(w, 'over', 0); w.ev.push({ k: 'over', rows: w.rows });
 }
 // 순위: 점수 순, 같으면 같은 등수. gain = 이번 판 점수, finds · live = 이번 경기에서 찾은 사람 수 · 끝까지 버틴 판 수
-function table(w) {
-  const rows = w.list.map((f) => ({ id: f.id, score: f.score, gain: f.gain, finds: f.finds, live: f.lives })).sort((a, b) => b.score - a.score || b.gain - a.gain);
+const table = (w) => rank(w.list.map((f) => ({ id: f.id, score: f.score, gain: f.gain, finds: f.finds, live: f.lives })));
+function rank(rows) {
+  rows.sort((a, b) => b.score - a.score || b.gain - a.gain);
   rows.forEach((r, i) => { const q = rows[i - 1]; r.rank = q && q.score === r.score ? q.rank : i + 1; });
   return rows;
 }
@@ -198,10 +214,16 @@ function resize(w, f, as) { // 몸을 바꿈. 멀리 밀렸을 때만 폰에 자
 // 자리는 빠른 길로 와서 가끔 빠지고, 버튼(확실한 길)과 순서가 뒤바뀔 수 있음 → 자리마다 폰이 잰 시각 T(서버 시계에 맞춘 것)가 있어서 옛것은 버리고, 띄엄띄엄 와도 그 사이를 시각대로 이음.
 // now = 이 소식이 온 서버 시각
 function move(w, f, m, now) {
-  if (m.s !== f.s || f.role === 'wait') return false;
-  hear(w, f); return take(w, f, m, now);
+  hear(w, f); if (m.s !== f.s || f.role === 'wait') return false; // (자리는 버려도 폰이 살아 있다는 소식이기는 함)
+  return take(w, f, m, now);
 }
 const hear = (w, f) => { f.heard = w.now; f.off = false; };
+const hello = (w, f) => { hear(w, f); f.heard += LOAD_MS; }; // 폰이 (다시) 접속함
+// 컴퓨터가 ms만큼 멈췄다 깨어남. 시계는 그만큼 건너뛰되(폰들이 맞춰 둔 시계와 어긋나지 않게) 판은 멈춘 데서 이어 감 → 그동안 모두가 조용했던 것 · 지나가 버린 시간으로 안 침
+function skip(w, ms) {
+  w.now += ms; w.t0 += ms; if (w.rec) w.rec.t0 += ms;
+  for (const f of w.list) { f.heard += ms; f.noiseAt += ms; f.missT += ms; } if (w.dur > 0) w.ev.push({ k: 'mode', mode: w.mode });
+}
 // 움직일 수 없는 때 (보는 방향만 바뀜). 잡히거나 땡인 것을 폰이 알기 전에 걸어간 만큼은 봐 줌
 const frozen = (w, f, T) => (w.mode === 'hide' && f.role === 'seek') || ((f.stun > 0 || f.role === 'turn') && T > f.lock);
 // 그 시각에 거기 있을 수 있는지: 뛰는 속도 + 넉넉히 2m. 위로는 계단만큼, 아래로는 떨어질 수 있으니 상관없음
@@ -257,7 +279,8 @@ function tag(w, f, m, now) {
   const q = w.byId.get(id);
   if (q) {
     if (!sure || !touch(w.W, ex, ey, ez, m.yaw, R.shapeProp(q), P.REACH + 0.25, 0)) return poke();
-    f.stun = f.cd = P.STUN; f.lock = w.now + GRACE; f.vx = f.vz = 0; log(w, { k: 'wrong', id: f.id, pid: q.id, type: q.type }); w.ev.push({ k: 'wrong', id: f.id, pid: q.id, type: q.type }); return 'wrong';
+    f.miss = w.now - f.missT < P.MISS * 1000 ? f.miss + 1 : 0; f.missT = w.now; const sec = r2(P.STUN + Math.min(f.miss * P.STUN_UP, P.STUN_MAX - P.STUN)); // 아무거나 마구 찌르면 점점 오래 멈춤
+    f.stun = f.cd = sec; f.lock = w.now + GRACE; f.vx = f.vz = 0; log(w, { k: 'wrong', id: f.id, pid: q.id, type: q.type }); w.ev.push({ k: 'wrong', id: f.id, pid: q.id, type: q.type, sec }); return 'wrong';
   }
   const o = get(w, id); if (!o || o === f || o.role !== 'hide') return poke(); // (조금 전에 다른 술래가 먼저 찾은 사람도 여기로)
   let lag = 80; const v = m.see || []; for (let i = 0; i + 1 < v.length; i += 2) if (v[i] === o.id) lag = v[i + 1];
@@ -268,7 +291,7 @@ function tag(w, f, m, now) {
 function found(w, f, o) {
   const as = o.as; o.spot = spotOf(w, o, as); o.alive = false; o.by = f.id; survive(w, o, since(w)); f.finds++; earn(f, P.PT_FIND);
   caught(w, o);
-  const e = { k: 'found', id: o.id, by: f.id, as, x: o.spot.x, y: o.spot.y, z: o.spot.z, place: o.spot.place, left: hiders(w).length };
+  const e = { k: 'found', id: o.id, by: f.id, as, x: o.spot.x, y: o.spot.y, z: o.spot.z, place: o.spot.place, left: left(w) };
   w.ev.push(e); log(w, { k: 'found', id: o.id, by: f.id, as, x: e.x, y: e.y, z: e.z, place: e.place });
   if (f.bot) B.found(w, f, o); check(w);
 }
@@ -296,16 +319,18 @@ function rot(w, f, d) {
   if (f.as < 0 || !canMorph(w, f) || !Number.isFinite(d) || !d) return false; hear(w, f);
   f.rot = wrap(f.rot + clamp(Math.round(d) || Math.sign(d), -4, 4) * R.ROT); w.ev.push({ k: 'rot', id: f.id, rot: r2(f.rot) }); return true;
 }
-// 휘파람: 찾는 동안만 점수가 있음 (대기실에서는 그냥 불어 보기). 다음 재채기가 그만큼 미뤄짐
+// 휘파람: 찾는 동안 술래가 가까이 있을 때(= 심장이 뛸 때) 불어야 점수가 있음. 멀리서 · 대기실에서는 그냥 불어 보기. 재채기는 그것대로 남 → 틈날 때마다 부는 것은 손해, 용감하게 부는 것만 조금 이득
+// (폰의 심장 소리와 같은 거리 재기. 술래가 폰에 조금 늦게 보이는 만큼 1m 봐 줌)
+const heartbeat = (w, f) => w.list.some((o) => o.role === 'seek' && Math.hypot(o.x - f.x, o.z - f.z, o.y - f.y, (o.y - f.y) * 1.6) < P.NEAR + 1);
 function whistle(w, f) {
   if (f.role !== 'hide' || f.whisCd > 0.15 || (w.mode !== 'seek' && w.mode !== 'lobby')) return false; hear(w, f);
-  f.whisCd = P.WHISTLE_CD; if (w.mode === 'seek') { earn(f, P.PT_WHISTLE); f.noiseAt = w.now + every(w); f.warned = false; }
-  noise(w, f, 'whistle'); return true;
+  f.whisCd = P.WHISTLE_CD; const pt = w.mode === 'seek' && heartbeat(w, f) ? P.PT_WHISTLE : 0; if (pt) earn(f, pt);
+  noise(w, f, 'whistle', pt); return true;
 }
 // 소리: 술래에게는 조금 어긋난 자리로. 높이(층)와 '충무관 2층' 같은 이름은 맞게, 자리는 구역 안에
-function noise(w, f, kind) {
+function noise(w, f, kind, pt) { // pt: 받은 점수 (낸 사람만 앎)
   const W = w.W, a = w.rnd() * TAU, d = Math.sqrt(w.rnd()) * P.FUZZ, x = clamp(f.x + Math.sin(a) * d, W.x0 + 0.5, W.x1 - 0.5), z = clamp(f.z + Math.cos(a) * d, -W.hd + 0.5, W.hd - 0.5);
-  const e = { k: 'noise', id: f.id, kind, x: r2(x), y: r2(f.y), z: r2(z), area: R.areaOf(W, f.x, f.y, f.z) }; w.ev.push(e);
+  const e = { k: 'noise', id: f.id, kind, x: r2(x), y: r2(f.y), z: r2(z), area: R.areaOf(W, f.x, f.y, f.z), pt }; w.ev.push(e);
   log(w, { k: 'noise', id: f.id, kind, x: r2(f.x), y: r2(f.y), z: r2(f.z) }); B.hear(w, e, f);
 }
 
@@ -330,6 +355,7 @@ function step(w) {
     if (f.bot) { B.tick(w, f, h); f.at = f.heard = w.now; mark(f, w.now); }
     else silent(w, f, h);
   }
+  if (w.mode === 'seek' && w.tick % 30 === 0) check(w); // (끊긴 폰을 기다리던 것이 다 됐는지)
   if (w.rec && playing(w) && w.tick % REC === 0) record(w);
 }
 // 소식이 끊긴 폰
@@ -361,4 +387,4 @@ function replay(w) {
 }
 
 B.use({ tag, morph, unmorph, rot, whistle, bodyR, bodyH });
-module.exports = { R, P, H, createWorld, add, remove, get, setBotLevel, startMatch, toLobby, step, move, tag, morph, unmorph, rot, whistle, table, replay, BOT_LEVELS: B.LEVELS };
+module.exports = { R, P, H, createWorld, add, remove, get, joinRole, hello, skip, left, rank, setBotLevel, startMatch, toLobby, step, move, tag, morph, unmorph, rot, whistle, table, replay, BOT_LEVELS: B.LEVELS };

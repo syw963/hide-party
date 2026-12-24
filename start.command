@@ -14,4 +14,5 @@ if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.j
   echo "  처음 실행이거나 필요한 부품이 바뀌어서 필요한 파일을 설치하는 중이에요..."
   npm install --omit=dev || exit 1
 fi
+command -v caffeinate >/dev/null 2>&1 && caffeinate -di -w $$ & # (폰만 쓰고 있으면 맥은 아무도 없는 줄 알고 잠듦 → 켜 둔 동안만 안 자게)
 node server.js

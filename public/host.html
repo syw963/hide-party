@@ -42,6 +42,7 @@
   .tools { position: fixed; right: 1.1rem; bottom: .9rem; z-index: 8; display: flex; gap: .5rem; }
   .tools button, .ghost { height: 2.4rem; padding: 0 .95rem; border-radius: .8rem; border: .12rem solid var(--line); background: var(--bg); font-weight: 800; font-size: .92rem; white-space: nowrap; }
   .tools button:hover, .ghost:hover { background: var(--panel); }
+  #glite { display: none; } .m-seek #glite, .m-reveal #glite, .m-over #glite { display: block; } /* (대기실에는 설정에 있고, 세는 동안에는 카드가 그 자리까지 옴) */
   .ingame .tools button, .ingame .ghost { background: var(--glass); border-color: rgba(255,255,255,.14); }
   .ingame .tools button:hover, .ingame .ghost:hover { background: rgba(60,64,84,.9); }
   #net { position: fixed; top: 0; left: 0; right: 0; padding: .6rem; background: #ffc21a; color: #14151c; font-size: 1.05rem; font-weight: 800; text-align: center; transform: translateY(-110%); transition: transform .2s; z-index: 20; }
@@ -55,7 +56,7 @@
   .waiting { margin: 0; font-size: 1.2rem; color: var(--dim); font-weight: 700; white-space: nowrap; }
   .dots::after { content: ''; animation: dots 1.5s steps(4, end) infinite; }
   @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
-  .qr { width: 17.6rem; aspect-ratio: 1; background: #fff; border-radius: 1.4rem; padding: 1.05rem; box-shadow: .6rem .6rem 0 var(--main); }
+  .qr { width: 17.6rem; height: 17.6rem; background: #fff; border-radius: 1.4rem; padding: 1.05rem; box-shadow: .6rem .6rem 0 var(--main); }
   .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
   .url { margin-top: .5rem; align-self: flex-start; max-width: 100%; font: 700 1.22rem ui-monospace, "SF Mono", Menlo, monospace; background: var(--panel); padding: .6rem .9rem; border-radius: .7rem; user-select: all; -webkit-user-select: all; }
   ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .6rem; counter-reset: n; }
@@ -116,7 +117,7 @@
   /* ---------- 경기 중: 맨 윗줄 ---------- */
   .top { position: fixed; left: 0; right: 0; top: 0; z-index: 6; display: none; align-items: center; gap: .8rem; padding: 1rem 1.2rem 0 1.6rem; }
   .ingame .top { display: flex; }
-  .hub .top { padding-left: max(1.6rem, 148px); } /* 왼쪽 위 '게임 고르기' 버튼 자리 */
+  .hub .top { padding-left: max(1.6rem, var(--hub, 250px)); } .hub .top .logo { display: none; } /* 왼쪽 위는 허브 버튼(게임 고르기 · 연결 상태) 자리. --hub는 host.js가 잼 */
   .top .logo { font-size: 1.5rem; font-weight: 900; font-style: italic; letter-spacing: -.01em; white-space: nowrap; } .top .logo span { color: var(--main); }
   .chip { height: 2.2rem; padding: 0 .9rem; border-radius: .75rem; background: var(--glass); display: inline-flex; align-items: center; font-weight: 800; font-size: 1.05rem; white-space: nowrap; }
   .top .gap { flex: 1; }
@@ -132,10 +133,12 @@
   .counting .n.hot { color: var(--gold); } .counting .n.beat { animation: beat .9s cubic-bezier(.2, 1.3, .4, 1); }
   @keyframes beat { 0% { transform: scale(1.22); } 45%, 100% { transform: none; } }
   .its { display: flex; justify-content: center; gap: 2.2rem; }
-  .it { width: 11rem; display: flex; flex-direction: column; align-items: center; }
+  .it { width: 18rem; display: flex; flex-direction: column; align-items: center; }
   .it svg { width: 7.8rem; height: 7.8rem; display: block; overflow: visible; }
   .it b { max-width: 100%; font-size: 1.55rem; line-height: 1.25; font-weight: 900; }
-  .it span { font-size: 1rem; font-weight: 800; color: var(--dim); }
+  .it:nth-last-child(n+3), .it:nth-last-child(n+3) ~ .it { width: 14rem; } /* 셋이면 */
+  .tip { margin: 1.1rem 0 0; font-size: 1.5rem; font-weight: 800; color: #dcdee8; text-shadow: 0 .1rem 0 rgba(0,0,0,.4), 0 0 1rem rgba(0,0,0,.7); } .tip span { display: inline-block; animation: tipin .5s; }
+  @keyframes tipin { from { transform: translateY(.6rem); opacity: 0; } }
   .seeking { display: none; flex-direction: column; align-items: center; position: absolute; left: 0; right: 0; top: 2.5rem; }
   .m-seek .seeking { display: flex; }
   .time { font-size: 9.6rem; line-height: 1; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: -.02em; text-shadow: 0 .4rem 0 rgba(0,0,0,.28); }
@@ -159,13 +162,13 @@
   .m-hide .card { width: 4.6rem; height: 5.6rem; } .m-hide .card > div { border-radius: .8rem; } .m-hide .card .f svg { width: 4.1rem; margin-left: -2.05rem; } .m-hide .card .f i { font-size: 1.8rem; top: 1.35rem; } .m-hide .cards { gap: .6rem; }
   .corner { position: absolute; bottom: 1rem; display: none; } .m-seek .corner { display: block; }
   .corner h4 { margin: 0 0 .5rem; font-size: 1.05rem; font-weight: 900; color: var(--dim); letter-spacing: .04em; }
-  #seekers { left: 1.2rem; width: 20rem; padding: .9rem 1rem 1rem; border-radius: 1.2rem; background: var(--glass); }
+  #seekers { left: 1.2rem; width: 22rem; padding: .9rem 1rem 1rem; border-radius: 1.2rem; background: var(--glass); }
   .sk { display: flex; align-items: center; gap: .6rem; height: 1.95rem; font-size: 1.16rem; font-weight: 800; }
   .sk .blob { width: 1.2rem; } .sk .cut { flex: 1; } .sk em { font-style: normal; font-size: .8rem; font-weight: 800; color: var(--ink); background: var(--main); padding: .12rem .45rem; border-radius: .45rem; } .sk u { text-decoration: none; font-variant-numeric: tabular-nums; color: var(--gold); white-space: nowrap; } .sk u.no { color: #75788f; } .sk.off { opacity: .45; }
   #feed { right: 1.2rem; bottom: 4.3rem; width: 21.6rem; text-align: right; }
   #feed div { display: block; width: fit-content; max-width: 100%; margin: .35rem 0 0 auto; padding: .42rem .85rem; border-radius: .8rem; background: var(--glass); font-size: 1.05rem; font-weight: 700; animation: feedin .25s; }
-  #feed b { display: inline-block; max-width: 6.4rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-  #feed small { color: var(--dim); font-size: .88em; margin-left: .4em; }
+  #feed .slim b { display: inline-block; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  #feed small { color: var(--dim); font-size: .88em; margin-left: .4em; } #feed .two small { display: block; margin: 0; } /* 이름이 길면 뒷말은 다음 줄에 */
   @keyframes feedin { from { transform: translateX(1.5rem); opacity: 0; } }
 
   /* 크게 뜨는 글자 */
@@ -183,11 +186,14 @@
   .spots { position: absolute; right: 1.2rem; top: 4.2rem; bottom: 4.2rem; width: 25.4rem; display: flex; flex-direction: column; justify-content: center; }
   .spots > div { padding: 1rem; border-radius: 1.4rem; background: rgba(20,21,28,.86); }
   .spots h4 { margin: 0 .2rem .7rem; font-size: 1.32rem; font-weight: 900; display: flex; justify-content: space-between; align-items: baseline; } .spots h4 small { font-size: .95rem; color: var(--dim); font-weight: 700; }
-  .spot { display: grid; grid-template-columns: 3.1rem minmax(0, 1fr) auto; align-items: center; gap: .7rem; height: 3.85rem; padding: 0 .8rem 0 .4rem; margin-top: .4rem; border-radius: .95rem; background: rgba(255,255,255,.06); animation: feedin .35s both; }
+  .spot { position: relative; display: grid; grid-template-columns: 3.1rem minmax(0, 1fr) auto; align-items: center; gap: .7rem; height: 3.85rem; padding: 0 .8rem 0 .4rem; margin-top: .4rem; border-radius: .95rem; background: rgba(255,255,255,.06); animation: feedin .35s both; }
   .spot.live { background: rgba(79,224,176,.17); box-shadow: inset 0 0 0 .12rem rgba(79,224,176,.5); }
   .spot .ic { width: 3.1rem; height: 3.1rem; border-radius: .75rem; background: rgba(255,255,255,.08); display: grid; place-items: center; font-size: 1.75rem; line-height: 1; overflow: hidden; } .spot .ic img, .spot .ic svg { width: 100%; height: 100%; object-fit: contain; display: block; }
   .spot b { display: block; font-size: 1.2rem; line-height: 1.25; font-weight: 900; } .spot .cut small { font-size: .94rem; font-weight: 700; color: #c6c8d6; }
   .spot .t { text-align: right; font-size: .98rem; font-weight: 800; line-height: 1.25; white-space: nowrap; } .spot .t small { display: block; font-size: .84rem; color: var(--dim); font-weight: 700; } .spot.live .t { color: var(--main); }
+  /* 아직 다시 보기에 안 나온 사람은 '?'로 덮어 두고, 지금 나오는 사람은 금색 테두리 */
+  .spot.shut { background: rgba(255,255,255,.05); box-shadow: none; } .spot.shut > * { visibility: hidden; } .spot.shut::after { content: '?'; position: absolute; left: .4rem; width: 3.1rem; text-align: center; font-size: 2rem; font-weight: 900; color: var(--dim); }
+  .spot.now { box-shadow: inset 0 0 0 .16rem var(--gold); } .spot.now > * { animation: pop .3s; }
 
   /* ---------- 마지막 결과 ---------- */
   .over { position: fixed; inset: 0; z-index: 3; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 1.1rem; text-align: center; padding: 3.4rem 2rem 3.4rem; } .m-over .over { display: flex; }
@@ -261,7 +267,7 @@
 </div>
 
 <div class="play">
-  <div class="counting"><h3>술래가 눈을 감고 세는 중</h3><div class="n" id="cn">30</div><div class="its" id="its"></div></div>
+  <div class="counting"><h3>술래가 눈을 감고 세는 중</h3><div class="n" id="cn">30</div><div class="its" id="its"></div><p class="tip" id="tip"></p></div>
   <div class="seeking"><div class="time" id="time">2:30</div></div>
   <div class="hiders"><h3 id="hidn"></h3><div class="cards" id="cards"></div></div>
   <div class="corner" id="seekers"></div>
@@ -284,7 +290,7 @@
 </div>
 
 <div class="banner" id="banner"></div>
-<div class="tools"><button id="full">전체 화면</button><button id="mute"></button></div>
+<div class="tools"><button id="glite"></button><button id="full">전체 화면</button><button id="mute"></button></div>
 
 <script src="/hub.js"></script>
 <script src="/rules.js"></script>

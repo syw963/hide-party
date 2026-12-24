@@ -9,6 +9,19 @@
 <meta name="apple-mobile-web-app-title" content="Hide Party">
 <meta name="theme-color" content="#14151c">
 <title>HIDE PARTY</title>
+<!-- 필요한 파일을 한꺼번에 받기 시작 (안 적어 두면 하나를 받아 열어 봐야 다음 것을 앎) -->
+<link rel="modulepreload" href="/play.js">
+<link rel="modulepreload" href="/vendor/three.module.min.js">
+<link rel="modulepreload" href="/campus.js">
+<link rel="modulepreload" href="/props.js">
+<link rel="modulepreload" href="/avatar.js">
+<link rel="modulepreload" href="/sfx.js">
+<link rel="modulepreload" href="/kmladeco.js">
+<link rel="modulepreload" href="/kmlakit.js">
+<link rel="modulepreload" href="/kmlachung.js">
+<link rel="modulepreload" href="/kmladasan.js">
+<link rel="preload" as="fetch" crossorigin href="/map.json">
+<link rel="preload" as="image" crossorigin="anonymous" href="/kmla-view.webp">
 <style>
   :root { --me: #2f8bff; --bg: #14151c; --card: #1f212c; --line: #323546; --text: #f4f2ea; --dim: rgba(255,255,255,.72); --gold: #ffd23a; --red: #ff4257; --mint: #4fe0b0; --main: #4fe0b0; --main2: #1f8f6c; --ink: #0c2b22; --panel: rgba(20,21,28,.62); --H: 390px;
     --font: ui-rounded, "SF Pro Rounded", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif; }
@@ -50,6 +63,7 @@
   #badge i { position: relative; width: 26px; height: 26px; padding: 4px; border-radius: 50%; background: var(--mint); color: var(--ink); } #badge small { font-size: 12px; font-weight: 800; color: var(--dim); }
   #badge img { position: absolute; left: -7px; top: -7px; width: 40px; height: 40px; object-fit: contain; } #badge img[hidden] { display: none; }
   .seek #badge i { background: var(--red); color: #fff; } .wait #badge i { background: rgba(255,255,255,.3); color: #fff; }
+  #over.on ~ #menuBtn { z-index: 7; } :not(.swap) > #over.on ~ #menuBtn { right: calc(min(430px, 62%) + 26px + var(--sr)); } /* 결과 카드가 떠도 누를 수 있게 카드 옆으로 */
   #menuBtn { position: absolute; right: calc(12px + var(--sr)); top: calc(8px + var(--st)); width: 40px; height: 40px; border-radius: 50%; background: var(--panel); padding: 9px; z-index: 4; }
   #feed { left: calc(12px + var(--sl)); top: calc(52px + var(--st)); display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: 13px; font-weight: 700; max-width: 32%; }
   #feed div { max-width: 100%; padding: 3px 10px; border-radius: 12px; background: var(--panel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -69,7 +83,7 @@
   #noise { display: flex; flex-direction: column; align-items: center; gap: 4px; }
   #noise div { padding: 5px 16px; border-radius: 999px; background: var(--gold); color: #3a2a00; font-size: 17px; font-weight: 900; text-shadow: none; white-space: nowrap; animation: pop .25s; } #noise div:empty { display: none; } #noise u { text-decoration: none; margin-left: 7px; padding: 1px 9px; border-radius: 999px; background: #3a2a00; color: var(--gold); font-size: 14px; }
   @keyframes pop { from { transform: scale(.5); opacity: 0; } 70% { transform: scale(1.12); } }
-  #toast { font-size: calc(18px + var(--H) * .032); font-weight: 900; line-height: 1.12; opacity: 0; transition: opacity .15s; text-align: center; text-wrap: balance; text-shadow: 0 3px 0 rgba(0,0,0,.35), 0 0 12px rgba(0,0,0,.55); max-width: min(80%, calc(100% - 320px)); margin-top: 4px; } #toast.on { opacity: 1; animation: pop .22s; } #toast small { display: block; margin-top: 4px; font-size: 16px; }
+  #toast { font-size: calc(18px + var(--H) * .032); font-weight: 900; line-height: 1.12; opacity: 0; transition: opacity .15s; text-align: center; text-wrap: balance; text-shadow: 0 3px 0 rgba(0,0,0,.35), 0 0 12px rgba(0,0,0,.55); max-width: min(80%, calc(100% - 320px)); margin-top: 4px; } #toast.on { opacity: 1; animation: pop .22s; } #toast small { display: block; width: fit-content; margin: 5px auto 0; padding: 4px 13px; border-radius: 14px; background: rgba(20,21,28,.74); color: #fff; font-size: 16px; line-height: 1.3; text-shadow: none; }
 
   /* 조준점: 손이 닿는 것이 있으면 커지고 노래짐 (진짜 물건이든 변신한 사람이든 똑같이) */
   #cross { left: 50%; top: 50%; width: 0; height: 0; }
@@ -105,7 +119,8 @@
   #game.swap .btn { right: auto; } #game.swap #b1 { left: calc(22px + var(--sl)); } #game.swap #b2 { left: calc(148px + var(--sl)); } #game.swap #b3 { left: calc(28px + var(--sl)); }
   .noctl .btn, .noctl #base, .noctl #cross { display: none; }
   .pc #base { display: none; }
-  #lock { position: absolute; left: 50%; bottom: 22%; white-space: nowrap; transform: translateX(-50%); z-index: 4; padding: 10px 20px; border-radius: 14px; background: rgba(20,21,28,.82); font-weight: 800; font-size: 15px; line-height: 1.5; display: none; pointer-events: none; text-align: center; } #lock.on { display: block; }
+  #film { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: .01; pointer-events: none; }
+  #lock { position: absolute; left: 50%; bottom: calc(6px + var(--sb)); white-space: nowrap; transform: translateX(-50%); z-index: 4; padding: 7px 16px; border-radius: 14px; background: rgba(20,21,28,.82); font-weight: 800; font-size: 15px; line-height: 1.5; display: none; pointer-events: none; text-align: center; } #lock.on { display: block; } #lock small { display: block; font-size: 13px; color: var(--dim); } #eyes.on ~ #lock small { display: inline; margin-left: 8px; } .pc #lock { bottom: 22%; padding: 10px 20px; } .mouse, .pc .touch { display: none; } .pc .mouse { display: inline; }
 
   #hid { background: radial-gradient(ellipse at center, transparent 45%, rgba(18,74,26,.75) 100%); transition: opacity .2s; } #hid.on { opacity: 1; }
   #heart { background: radial-gradient(ellipse at center, transparent 52%, rgba(214,14,44,.85) 100%); }
@@ -196,11 +211,11 @@
   <div class="btn off" id="b3"><div class="pic"></div><span></span><kbd>E</kbd></div>
   <div class="btn off" id="b2"><div class="pic"></div><span></span><kbd>Q</kbd></div>
   <div class="btn off" id="b1"><div class="pic"></div><span></span><kbd>클릭</kbd></div>
-  <div id="lock">화면을 누르면 마우스로 둘러봐요<br>걷기는 W A S D</div>
   <div id="eyes">
     <svg viewBox="0 0 220 90" fill="none" stroke-linecap="round"><g stroke="#f4f2ea" stroke-width="7"><path d="M22 30q38 36 76 0"/><path d="M122 30q38 36 76 0"/></g><g stroke="#f4f2ea" stroke-width="5"><path d="M28 42l-9 9M44 51l-5 12M62 54v13M79 50l5 12M92 41l9 9"/><path d="M128 42l-9 9M144 51l-5 12M162 54v13M179 50l5 12M192 41l9 9"/></g><g fill="#ff8ca0" opacity=".55"><ellipse cx="28" cy="78" rx="15" ry="7"/><ellipse cx="192" cy="78" rx="15" ry="7"/></g><path d="M100 78q10 8 20 0" stroke="#f4f2ea" stroke-width="5"/></svg>
-    <p>눈을 꼭 감고 세는 중이에요</p><b id="eyesN"></b><div id="eyesT"></div>
+    <p id="eyesP"></p><b id="eyesN"></b><div id="eyesT"></div>
   </div>
+  <div id="lock"><span class="touch">화면을 한 번 눌러 주세요<small id="lockS"></small></span><span class="mouse">화면을 누르면 마우스로 둘러봐요<br>걷기는 W A S D</span></div>
   <div id="caught"><h2 id="caughtT">들켰어요!</h2><p id="caughtBy"></p><b id="caughtN">3</b><small>곧 술래가 돼요</small></div>
   <div id="confetti"></div>
   <div class="edge" id="flash"></div>
@@ -208,9 +223,9 @@
   <div id="wait">
     <div class="top"><h1>HIDE <span>PARTY</span></h1><b id="waitT"></b></div>
     <ol>
-      <li><b><i><svg class="ic"><use href="#i-sit"/></svg></i>숨어요</b>가구 뒤에 앉거나 덤불에 들어가요. 물건을 보고 <b style="display:inline;font-size:inherit">변신</b>해도 돼요</li>
+      <li><b><i><svg class="ic"><use href="#i-sit"/></svg></i>숨어요</b>가구 뒤에 앉거나 덤불에 들어가요. <span id="morphTip">물건을 보고 <b style="display:inline;font-size:inherit">변신</b>해도 돼요</span></li>
       <li><b><i><svg class="ic"><use href="#i-whistle"/></svg></i>에취!</b>가끔 저절로 재채기가 나와요. 술래가 소리 난 쪽을 알게 돼요</li>
-      <li><b><i><svg class="ic"><use href="#i-find"/></svg></i>찾아요</b>수상한 물건을 가운데에 두고 찾았다! 엉뚱한 물건이면 잠깐 멈춰요</li>
+      <li><b><i><svg class="ic"><use href="#i-find"/></svg></i>찾아요</b><span id="findTip">수상한 물건을</span> 가운데에 두고 찾았다! 엉뚱한 물건이면 잠깐 멈춰요</li>
     </ol>
     <div id="who"></div>
     <div id="load"><span id="loadT">학교를 짓는 중</span><div><i id="loadP"></i></div></div>

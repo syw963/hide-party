@@ -11,30 +11,34 @@ const P = {
   V_SIT: 2.2, V_PROP: 2.4,   // 앉아서 · 물건인 채로 움직이는 속도
   BACK: 0.75, SIDE: 0.9,     // 뒷걸음 · 옆걸음 (배)
   ACC: 40, G: 22, STEP: 0.45, FOOT: 0.24, // 가속 · 중력 · 저절로 올라서는 높이 · 발 반지름
-  HIDE: 30,              // 숨는 시간 (술래는 눈을 감고 셈)
+  HIDE: 20,              // 숨는 시간 (술래는 눈을 감고 셈). 가장 먼 자리까지 뛰어서 11초
   SEEK: 150,             // 찾는 시간
-  BODY_K: 0.6,           // '물건 변신'을 끄면 숨을 곳이 적어서 찾는 시간을 이만큼으로 줄임 (배)
-  REVEAL: 13,            // 판이 끝나고 숨은 자리를 보여 주는 시간
+  BODY_K: 0.45,          // '물건 변신'을 끄면 숨을 곳이 적어서 찾는 시간을 이만큼으로 줄임 (배)
+  REVEAL: 13, REVEAL_TOP: 22, // 판이 끝나고 숨은 자리를 보여 주는 시간: 가장 짧게 · 가장 길게 (숨은 사람이 많으면 길어짐)
   LAST: 30,              // 마지막 이만큼은 재채기가 잦아짐
   REACH: 3.4,            // '찾았다!'가 닿는 거리 (눈에서 물건 겉까지)
   COPY: 4.2,             // 변신할 물건을 고를 수 있는 거리
   ASSIST: 0.13,          // 화면 가운데에서 이 각도(rad) 안이면 겨눈 것으로 봐 줌
   STUN: 2.6,             // 엉뚱한 물건을 찌르면 멈추는 시간
+  MISS: 25, STUN_UP: 1.5, STUN_MAX: 11.6, // 이 시간 안에 또 틀리면 틀릴 때마다 이만큼씩 더 오래 · 가장 길어도 이만큼
   POKE: 0.55,            // 허공을 찔렀을 때 다시 누를 수 있을 때까지
   TURN: 3,               // 잡힌 뒤 술래가 되어 다시 움직일 때까지
   MORPH: 0.45, MORPH_CD: 3, // 변신하는 데 걸리는 시간 · 다시 변신할 수 있을 때까지
-  NOISE: 28, NOISE_LAST: 13, NOISE_WARN: 3, // 재채기 간격 · 마지막 30초 간격 · 미리 알려 주는 시간
-  WHISTLE_CD: 14,        // 휘파람 다시 불 수 있을 때까지. 불면 다음 재채기가 그만큼 미뤄짐
-  FUZZ: 2.5,             // 술래에게 알려 주는 소리 자리의 어긋남 (m)
-  NEAR: 9,               // 술래가 이 안에 오면 심장이 뜀
+  NOISE: 40, NOISE_LAST: 16, NOISE_WARN: 3, // 재채기 간격 · 마지막 30초 간격 · 미리 알려 주는 시간
+  WHISTLE_CD: 14,        // 휘파람 다시 불 수 있을 때까지
+  FUZZ: 5,               // 술래에게 알려 주는 소리 자리의 어긋남 (m). 작으면 소리만 쫓아다녀도 다 찾게 되어 변신이 소용없어짐
+  NEAR: 9,               // 술래가 이 안에 오면 심장이 뜀. 그때 휘파람을 불면 점수
   PT_SEC: 1,             // 들키지 않고 버틴 1초마다 (찾는 시간 150초 기준으로 맞춤: 버틴 비율 × 150)
   PT_LIVE: 50,           // 끝까지 안 들킴
-  PT_WHISTLE: 10,        // 휘파람 한 번
+  PT_WHISTLE: 10,        // 심장이 뛸 때 휘파람 한 번
   PT_FIND: 100,          // 한 명 찾음
   PT_ALL: 60,            // 모두 찾음 (처음 술래에게)
 };
 const ROUNDS = [1, 2, 3, 4, 5];
 const seekersFor = (n) => (n >= 6 ? 2 : 1); // 처음 술래 수 (자동)
+// 판 수 (자동): 3~5판 중 모두가 처음 술래를 똑같은 횟수로 하게 되는 수 (한 번 더 한 사람이 유리하지 않게). 없으면 되도록 모두 한 번씩. s = 고른 술래 수 (0 = 자동)
+const revealFor = (n) => Math.max(P.REVEAL, Math.min(P.REVEAL_TOP, Math.round(5 + 2.4 * n))); // 숨은 사람이 n명일 때 다시 보기 길이: 한 사람에 2초 넘게 + 마지막에 다 같이 (stage.js의 ONE · FIN)
+const roundsFor = (n, s) => { s = clamp(s || seekersFor(n), 1, Math.max(1, n - 1)); return [3, 4, 5].find((k) => k * s % n === 0) || clamp(Math.ceil(n / s), 3, 5); };
 const halfFor = (n) => n <= 5;                 // 이 인원까지는 건물 한 채와 쉼터만 (자동). 5명이 전체를 쓰면 술래 하나로는 너무 넓음
 // 절반만 쓸 때: [이름, x0, x1]. 가운데 소나무 쉼터는 늘 들어감
 const ZONES = { all: ['다산관 · 충무관', -40, 40], dasan: ['다산관', -40, 7.8], chungmu: ['충무관', -7.8, 40] };
@@ -147,17 +151,35 @@ function push(W, x, z, y, r, h, more, out) {
   }
   out[0] = x; out[1] = z; return out;
 }
+// 좁은 틈: 폭 0.55m까지는 비집고 지나갈 수 있음 (몸이 물건이어도 같음 → 작은 물건으로 들어간 곳에서 사람으로도 나올 수 있음)
+const SLIM = P.R * 0.69;
+// 그 자리에 서면 벽 · 물건과 너무 깊이 겹치는지
+function tight(W, x, z, y, h, more) { return bodyHit(W, x, z, y, SLIM - 0.01, h) || propHit(W, x, z, y, SLIM - 0.01) || (!!more && more.some((p) => Math.abs(p.y - y) <= 1 && Math.hypot(x - p.x, z - p.z) < SLIM - 0.01 + p.r)); }
+// 틈에 끼었는지: 서로 마주 보는 두 면이 몸 너비보다 가까움 (평평한 벽이나 직각인 방 구석은 아님)
+function pinched(W, x, z, y, r, h, more) {
+  const N = [], add = (dx, dz, R) => { const m = Math.hypot(dx, dz) || 1e-6, d = m - R; if (d < r + 0.15) N.push([dx / m, dz / m, d]); }, b = W.cells[cellOf(W, x, z)] || NONE;
+  for (let q = 0; q < b.length; q += 6) if (b[q + 4] < y + h && b[q + 5] > y + P.STEP) add(x - clamp(x, b[q], b[q + 1]), z - clamp(z, b[q + 2], b[q + 3]), 0);
+  for (const p of propsNear(W, x, z)) if (Math.abs(p.y - y) <= 1) add(x - p.x, z - p.z, TYPES[p.type].r);
+  if (more) for (const p of more) if (Math.abs(p.y - y) <= 1) add(x - p.x, z - p.z, p.r);
+  add(x - W.x0, 0, 0); add(x - W.x1, 0, 0); add(0, z - W.hd, 0); add(0, z + W.hd, 0);
+  return N.some((p, i) => N.some((q, j) => j < i && p[2] + q[2] < 2 * r + 0.05 && p[0] * q[0] + p[1] * q[1] < -0.2));
+}
 // 한 걸음. b = { x, y, z, vx, vz, vy, air }, (wx, wz) = 가고 싶은 속도, r · h = 몸 크기. 폰의 내 움직임과 봇이 같이 씀
 function moveBody(W, b, wx, wz, dt, r, h, more) {
   const a = P.ACC * dt, ax = wx - b.vx, az = wz - b.vz, m = Math.hypot(ax, az), k = m > a ? a / m : 1; b.vx += ax * k; b.vz += az * k;
-  const L = Math.hypot(b.vx, b.vz) * dt, n = Math.max(1, Math.ceil(L / 0.12)), x0 = b.x, z0 = b.z, sy = b.y;
-  for (let i = 0; i < n; i++) {
-    push(W, b.x + b.vx * dt / n, b.z + b.vz * dt / n, b.y, r, h, more, tmp);
-    if (bodyHit(W, tmp[0], tmp[1], b.y, r * 0.69, h)) break; // (둥근 몸이 모서리에 닿는 만큼은 괜찮음) 좁은 틈에 끼어 밀려 들어가지 않게
-    b.x = tmp[0]; b.z = tmp[1];
-    const f = floorAt(W, b.x, b.z, b.y);
-    if (f >= b.y || (!b.air && b.y - f <= P.STEP)) { b.y = f; b.vy = 0; b.air = false; } else b.air = true;
-  }
+  const L = Math.hypot(b.vx, b.vz) * dt, n = Math.max(1, Math.ceil(L / 0.12)), x0 = b.x, z0 = b.z, sy = b.y, vy = b.vy, air = b.air;
+  const go = (r) => {
+    for (let i = 0; i < n; i++) {
+      push(W, b.x + b.vx * dt / n, b.z + b.vz * dt / n, b.y, r, h, more, tmp); const x = tmp[0], z = tmp[1];
+      if (bodyHit(W, x, z, b.y, r * 0.69, h) || (tight(W, x, z, b.y, h, more) && !tight(W, b.x, b.z, b.y, h, more))) break; // (둥근 몸이 모서리에 닿는 만큼은 괜찮음) 못 나올 만큼 좁은 틈에는 밀려 들어가지 않게
+      b.x = x; b.z = z;
+      const f = floorAt(W, b.x, b.z, b.y);
+      if (f >= b.y || (!b.air && b.y - f <= P.STEP)) { b.y = f; b.vy = 0; b.air = false; } else b.air = true;
+    }
+  };
+  go(r);
+  // 거의 못 갔고 틈에 낀 것이면 몸을 움츠리고 다시 → 뛰어서 들어간 틈은 언제나 걸어서 나올 수 있음
+  if (L > 0 && (b.x - x0) * b.vx + (b.z - z0) * b.vz < 0.15 * L * L / dt && pinched(W, x0, z0, sy, r, h, more)) { b.x = x0; b.z = z0; b.y = sy; b.vy = vy; b.air = air; go(Math.max(r * 0.69, SLIM)); }
   if (b.air) { b.vy = (b.vy || 0) - P.G * dt; b.y += b.vy * dt; const f = floorAt(W, b.x, b.z, Math.max(b.y, 0)); if (b.y <= f) { b.y = f; b.vy = 0; b.air = false; } }
   if (dt > 0) { const rx = (b.x - x0) / dt, rz = (b.z - z0) / dt; if (Math.hypot(rx, rz) < Math.hypot(b.vx, b.vz)) { b.vx = rx; b.vz = rz; } } // 벽에 막히면 그만큼 느려짐
   return b.y - sy;
@@ -239,6 +261,6 @@ function areaOf(W, x, y, z) { // 대충 (재채기 알림): '충무관 2층' · 
   return b + (z > 0 ? ' 앞마당' : ' 뒤뜰');
 }
 
-const R = { P, ROUNDS, seekersFor, halfFor, ZONES, TYPES, TYPE, ROT, TAU, clamp, wrap, rng, makeWorld, setZone, setProps, propsNear, cellOf, floorAt, bodyHit, propHit, push, moveBody, cast, clear, bushAt, rayCyl, dirOf, aim, shapeOf, shapeProp, levelOf, placeOf, areaOf };
+const R = { P, ROUNDS, seekersFor, roundsFor, revealFor, halfFor, ZONES, TYPES, TYPE, ROT, TAU, clamp, wrap, rng, makeWorld, setZone, setProps, propsNear, cellOf, floorAt, bodyHit, propHit, push, moveBody, cast, clear, bushAt, rayCyl, dirOf, aim, shapeOf, shapeProp, levelOf, placeOf, areaOf };
 if (typeof module !== 'undefined' && module.exports) module.exports = R; else window.Rules = R;
 })();
